@@ -179,3 +179,30 @@ cython_debug/
 #  refer to https://docs.cursor.com/context/ignore-files
 .cursorignore
 .cursorindexingignore
+
+
+## SlotWise Project - Additional exclusions
+
+# Environment configuration and secrets
+.env.*
+!.env.example
+
+# VS Code workspace settings
+.vscode/
+
+# IDE files
+.idea/
+
+# Docker local overrides
+docker-compose.override.yml
+
+# Node.js dependencies (if used later)
+node_modules/
+
+# Temporary and backup files
+*.tmp
+*.bak
+
+# Playwright test results
+test-results/
+playwright-report/
