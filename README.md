@@ -61,3 +61,11 @@ Individual Cloud Application Development Project.
 ## Academic Year
 
 2026–2027
+
+
+#pyhton -m venv .venv
+#python -m pip install --upgrade pip
+#python -m pip install Flask
+#make Dockerfile
+#make compose.yaml and 
+docker compose up --build

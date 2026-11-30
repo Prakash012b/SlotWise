@@ -1,0 +1,21 @@
+# Define the services that make up the SlotWise development environment.
+services:
+
+  # Flask backend service.
+  app:
+
+    # Build the Docker image using the Dockerfile in this folder.
+    build: .
+
+    # Map port 5000 on Windows to port 5000 inside the container.
+    ports:
+      - "5000:5000"
+
+    # Mount the project folder into the container.
+    # This allows local code changes to be reflected during development.
+    volumes:
+      - .:/app
+
+    # Enable Flask's development mode for local development.
+    environment:
+      FLASK_DEBUG: "1"
