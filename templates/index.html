@@ -1,0 +1,127 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <!-- Set the character encoding for the page. -->
+    <meta charset="UTF-8">
+
+    <!-- Make the website adapt to mobile and desktop screens. -->
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+
+    <title>SlotWise | Appointment Booking</title>
+
+    <!-- Load the stylesheet from Flask's static folder. -->
+    <link rel="stylesheet"
+          href="{{ url_for('static', filename='style.css') }}">
+</head>
+
+<body>
+
+    <!-- Main navigation area. -->
+    <header class="navbar">
+        <div class="container nav-content">
+
+            <!-- Application name and logo text. -->
+            <a href="/" class="logo">SlotWise</a>
+
+            <!-- Navigation links. -->
+            <nav>
+                <a href="#features">Features</a>
+                <a href="#how-it-works">How It Works</a>
+            </nav>
+
+        </div>
+    </header>
+
+
+    <!-- Main homepage content. -->
+    <main>
+
+        <!-- Introduction section. -->
+        <section class="hero">
+            <div class="container">
+
+                <p class="eyebrow">Simple Appointment Management</p>
+
+                <h1>Appointments made simple.</h1>
+
+                <p class="hero-text">
+                    SlotWise helps customers and service providers
+                    manage appointments in one convenient place.
+                </p>
+
+                <!-- This link moves the user to the features section. -->
+                <a href="#features" class="button">
+                    Explore SlotWise
+                </a>
+
+            </div>
+        </section>
+
+
+        <!-- Features section. -->
+        <section id="features" class="section">
+            <div class="container">
+
+                <h2>What SlotWise offers</h2>
+
+                <div class="feature-grid">
+
+                    <!-- Feature card 1. -->
+                    <article class="feature-card">
+                        <h3>Browse Services</h3>
+                        <p>
+                            Discover services offered by independent
+                            service providers.
+                        </p>
+                    </article>
+
+                    <!-- Feature card 2. -->
+                    <article class="feature-card">
+                        <h3>Manage Appointments</h3>
+                        <p>
+                            Book, view and manage appointments
+                            through one application.
+                        </p>
+                    </article>
+
+                    <!-- Feature card 3. -->
+                    <article class="feature-card">
+                        <h3>Provider Scheduling</h3>
+                        <p>
+                            Help providers organise their services
+                            and available appointment times.
+                        </p>
+                    </article>
+
+                </div>
+            </div>
+        </section>
+
+
+        <!-- Explain the planned booking process. -->
+        <section id="how-it-works" class="section section-light">
+            <div class="container">
+
+                <h2>How it works</h2>
+
+                <p>
+                    Customers will be able to browse services,
+                    choose an available time and manage their bookings.
+                    Providers will manage their services and schedules.
+                </p>
+
+            </div>
+        </section>
+
+    </main>
+
+
+    <!-- Footer  -->
+    <footer class="footer">
+        <div class="container">
+            <p>SlotWise — Appointment Booking and Scheduling</p>
+        </div>
+    </footer>
+
+</body>
+</html>

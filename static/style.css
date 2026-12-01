@@ -1,0 +1,77 @@
+
+/* Basic page style */
+body {
+    font-family: Arial, sans-serif;
+    margin: 0;
+    background-color: white;
+    color: #333;
+}
+
+/* Navigation bar */
+.navbar {
+    background-color: #2563eb;
+    padding: 15px;
+}
+
+/* Website name */
+.logo {
+    color: white;
+    font-size: 24px;
+    font-weight: bold;
+    text-decoration: none;
+}
+
+/* Navigation links */
+nav {
+    float: right;
+}
+
+nav a {
+    color: white;
+    margin-left: 15px;
+    text-decoration: none;
+}
+
+/* Main introduction */
+.hero {
+    background-color: #eaf2ff;
+    text-align: center;
+    padding: 40px 15px;
+}
+
+/* Main heading */
+h1 {
+    color: #2563eb;
+}
+
+/* Page sections */
+.section {
+    padding: 25px;
+    text-align: center;
+}
+
+/* Feature cards */
+.feature-card {
+    border: 1px solid #ddd;
+    padding: 15px;
+    margin: 15px auto;
+    max-width: 500px;
+    border-radius: 5px;
+}
+
+/* Main button */
+.button {
+    background-color: #2563eb;
+    color: white;
+    padding: 10px 15px;
+    text-decoration: none;
+    border-radius: 5px;
+}
+
+/* Footer */
+.footer {
+    background-color: #333;
+    color: white;
+    text-align: center;
+    padding: 15px;
+}

@@ -7,32 +7,30 @@
 
 
 
-from flask import Flask, jsonify
+from flask import Flask, jsonify, render_template
 
 # Create the Flask application.
 app = Flask(__name__)
 
 
-# Homepage endpoint
+# Homepage route.
+# Flask will load the HTML page from the templates folder.
 @app.route("/")
 def home():
-    return jsonify({
-        "application": "SlotWise",
-        "message": "Appointment Booking and Scheduling API",
-        "status": "running"
-    })
+    return render_template("index.html")
 
 
-# Health-check endpoint
+# Health-check route.
+# This returns JSON so we can check whether the application is running.
 @app.route("/health")
 def health_check():
     return jsonify({
-        "status": "healthy"
+        "status": "healthy",
+        "application": "SlotWise"
     })
 
 
 # Run the application when this file is executed directly.
 if __name__ == "__main__":
-    # Listen on all network interfaces inside the Docker container.
-    # allows the browser on Windows to access Flask through Docker.
+    # Listen on all network interfaces so Docker can expose the application.
     app.run(host="0.0.0.0", port=5000, debug=True)
