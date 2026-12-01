@@ -68,6 +68,25 @@ h1 {
     border-radius: 5px;
 }
 
+
+
+/*  Services page */
+.service-list {
+    margin-top: 20px;
+}
+
+/* Service card heading */
+.feature-card h2 {
+    color: #2563eb;
+}
+
+/* Service information */
+.feature-card p {
+    margin: 8px;
+}
+
+
+
 /* Footer */
 .footer {
     background-color: #333;

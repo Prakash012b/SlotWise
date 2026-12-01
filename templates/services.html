@@ -1,0 +1,63 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+
+    <title>Browse Services | SlotWise</title>
+
+    <link rel="stylesheet"
+          href="{{ url_for('static', filename='style.css') }}">
+</head>
+
+<body>
+
+    <!-- Website navigation -->
+    <header class="navbar">
+        <a href="/" class="logo">SlotWise</a>
+
+        <nav>
+            <a href="/">Home</a>
+            <a href="/services">Browse Services</a>
+        </nav>
+    </header>
+
+    <!-- Main page content -->
+    <main class="section">
+
+        <h1>Browse Services</h1>
+
+        <p>
+            Explore services available through SlotWise.
+        </p>
+
+        <!-- Display each service sent from Flask -->
+        <div class="service-list">
+
+            {% for service in services %}
+
+                <div class="feature-card">
+
+                    <h2>{{ service.name }}</h2>
+
+                    <p>Category: {{ service.category }}</p>
+
+                    <p>Duration: {{ service.duration }}</p>
+
+                    <p>Price: {{ service.price }}</p>
+
+                </div>
+
+            {% endfor %}
+
+        </div>
+
+    </main>
+
+    <!-- Website footer -->
+    <footer class="footer">
+        <p>SlotWise — Appointment Booking and Scheduling</p>
+    </footer>
+
+</body>
+</html>
