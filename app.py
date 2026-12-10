@@ -5,9 +5,8 @@
 
 
 
-
-
 from flask import Flask, jsonify, render_template
+from db import get_db_connection
 
 # Create the Flask application.
 app = Flask(__name__)
@@ -33,33 +32,61 @@ def health_check():
 @app.route("/services")
 def services():
 
-    # Sample services for the first version.
-    service_list = [
-        {
-            "name": "Haircut",
-            "category": "Barber",
-            "duration": "30 minutes",
-            "price": "€20"
-        },
-        {
-            "name": "Beauty Treatment",
-            "category": "Beauty",
-            "duration": "60 minutes",
-            "price": "€40"
-        },
-        {
-            "name": "Tutoring Session",
-            "category": "Education",
-            "duration": "45 minutes",
-            "price": "€25"
-        }
-    ]
+    connection = get_db_connection()
+    cursor = connection.cursor(dictionary=True)
 
-    # Send the sample services to the HTML page.
+    # Retrieve services from the database.
+    cursor.execute("""
+        SELECT
+            id,
+            name,
+            category,
+            duration_minutes,
+            price
+        FROM services
+        ORDER BY name
+    """)
+
+    service_list = cursor.fetchall()
+
+    cursor.close()
+    connection.close()
+
     return render_template(
         "services.html",
         services=service_list
     )
+
+
+
+# Test the MySQL database connection.
+@app.route("/database-test")
+def database_test():
+
+    try:
+        connection = get_db_connection()
+
+        # Create a cursor to run SQL commands.
+        cursor = connection.cursor()
+
+        # Check that MySQL responds.
+        cursor.execute("SELECT 1")
+
+        result = cursor.fetchone()
+
+        cursor.close()
+        connection.close()
+
+        return {
+            "database": "connected",
+            "result": result[0]
+        }
+
+    except Exception as error:
+        return {
+            "database": "connection failed",
+            "error": str(error)
+        }, 500
 
 
 # Run the application when this file is executed directly.
