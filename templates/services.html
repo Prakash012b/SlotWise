@@ -14,11 +14,36 @@
 
     <!-- Website navigation -->
     <header class="navbar">
-        <a href="/" class="logo">SlotWise</a>
+        {% if session.get("role") == "customer" %}
 
+            <a href="/customer/dashboard" class="logo">SlotWise</a>
+
+        {% elif session.get("role") == "provider" %}
+
+            <a href="/provider/dashboard" class="logo">SlotWise</a>
+
+        {% else %}
+
+            <a href="/" class="logo">SlotWise</a>
+
+        {% endif %}
+        
         <nav>
-            <a href="/">Home</a>
-            <a href="/services">Browse Services</a>
+            {% if session.get("role") == "customer" %}
+
+                <a href="/customer/dashboard">Dashboard</a>
+
+            {% elif session.get("role") == "provider" %}
+
+                <a href="/provider/dashboard">Dashboard</a>
+
+            {% else %}
+
+                <a href="/">Home</a>
+                <a href="/login">Login</a>
+                <a href="/register">Register</a>
+
+            {% endif %}
         </nav>
     </header>
 

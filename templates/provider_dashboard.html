@@ -1,0 +1,60 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport"
+          content="width=device-width, initial-scale=1.0">
+
+    <title>Provider Dashboard - SlotWise</title>
+
+    <link rel="stylesheet"
+          href="{{ url_for('static', filename='style.css') }}">
+</head>
+
+<body>
+
+    <header class="navbar">
+        <a href="/" class="logo">SlotWise</a>
+
+        <nav>
+            <a href="/services">Services</a>
+        </nav>
+    </header>
+
+    <main class="section">
+
+        <h1>Service Provider Dashboard</h1>
+
+        <h2>Welcome, {{ session["full_name"] }}</h2>
+
+        <div class="feature-card">
+            <h3>Manage Services</h3>
+            <p>Add, edit and remove your services.</p>
+            <p>Coming soon.</p>
+        </div>
+
+        <div class="feature-card">
+            <h3>Manage Availability</h3>
+            <p>Manage your working hours.</p>
+            <p>Coming soon.</p>
+        </div>
+
+        <div class="feature-card">
+            <h3>Customer Appointments</h3>
+            <p>View and manage customer bookings.</p>
+            <p>Coming soon.</p>
+        </div>
+
+        <form method="POST" action="/logout">
+
+            <input type="hidden" name="csrf_token"
+                   value="{{ csrf_token() }}">
+
+            <button type="submit">Logout</button>
+
+        </form>
+
+    </main>
+
+</body>
+</html>

@@ -1,0 +1,58 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport"
+          content="width=device-width, initial-scale=1.0">
+
+    <title>Customer Dashboard - SlotWise</title>
+
+    <link rel="stylesheet"
+          href="{{ url_for('static', filename='style.css') }}">
+</head>
+
+<body>
+
+    <header class="navbar">
+        <a href="/" class="logo">SlotWise</a>
+
+        <nav>
+            <a href="/services">Browse Services</a>
+        </nav>
+    </header>
+
+    <main class="section">
+
+        <h1>Customer Dashboard</h1>
+
+        <h2>Welcome, {{ session["full_name"] }}</h2>
+
+        <div class="feature-card">
+            <h3>Browse Services</h3>
+            <p>Find services and book appointments.</p>
+            <a href="/services">Browse Services</a>
+        </div>
+
+        <div class="feature-card">
+            <h3>My Appointments</h3>
+            <p>Appointment management coming soon.</p>
+        </div>
+
+        <div class="feature-card">
+            <h3>My Profile</h3>
+            <p>{{ session["full_name"] }}</p>
+        </div>
+
+        <form method="POST" action="/logout">
+
+            <input type="hidden" name="csrf_token"
+                   value="{{ csrf_token() }}">
+
+            <button type="submit">Logout</button>
+
+        </form>
+
+    </main>
+
+</body>
+</html>

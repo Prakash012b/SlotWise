@@ -26,7 +26,26 @@
             <!-- Navigation links. -->
             <nav>
                 <a href="/">Home</a>
-                <a href="/services">Browse Services</a>
+                <a href="/services">Services</a>
+
+                {% if session.get("user_id") %}
+
+                    {% if session.get("role") == "customer" %}
+
+                        <a href="/customer/dashboard">Dashboard</a>
+
+                    {% elif session.get("role") == "provider" %}
+
+                        <a href="/provider/dashboard">Dashboard</a>
+
+                    {% endif %}
+
+                {% else %}
+
+                    <a href="/login">Login</a>
+                    <a href="/register">Register</a>
+
+                {% endif %}
             </nav>
 
         </div>

@@ -9,10 +9,10 @@ services:
 
     environment:
 
-      MYSQL_ROOT_PASSWORD: slotwise_root_password
+      MYSQL_ROOT_PASSWORD: 7c805903297f4494a26921d0f9c657da7beba99134debf581629145e06dd170a
       MYSQL_DATABASE: slotwise
       MYSQL_USER: slotwise_user
-      MYSQL_PASSWORD: slotwise_password
+      MYSQL_PASSWORD: 8c829fe4bbd9e940b59f46938b4aaa7f20b049413e40db893b0c557877a520b0
 
     ports:
       - "3307:3306"
@@ -39,11 +39,12 @@ services:
     # Enable Flask's development mode for local development.
     environment:
       FLASK_DEBUG: "1"
+      SECRET_KEY: 82b156611fa60d281391f1bfbd2d10dd011e1ea6243469ca7c5d9de124bd82ee
       DB_HOST: db
       DB_PORT: 3306
       DB_NAME: slotwise
       DB_USER: slotwise_user
-      DB_PASSWORD: slotwise_password
+      DB_PASSWORD: 8c829fe4bbd9e940b59f46938b4aaa7f20b049413e40db893b0c557877a520b0
 
     # Start the database container before Flask.
     depends_on:
