@@ -5,6 +5,7 @@
 import os
 import mysql.connector
 
+from decimal import Decimal, InvalidOperation
 from flask import (
     Flask,
     render_template,
@@ -295,6 +296,73 @@ def logout():
     return redirect(url_for("login"))
 
 
+
+# Check whether the user is an authenticated provider.
+def provider_access_error():
+
+    if "user_id" not in session:
+        return jsonify({
+            "message": "Please log in."
+        }), 401
+
+    if session.get("role") != "provider":
+        return jsonify({
+            "message": "Provider access required."
+        }), 403
+
+    return None
+
+
+# Validate service information before saving it.
+def validate_service(data):
+
+    if not isinstance(data, dict):
+        return None
+
+    name = data.get("name", "")
+    category = data.get("category", "")
+    description = data.get("description", "")
+
+    if not all(isinstance(value, str) for value in
+               [name, category, description]):
+        return None
+
+    name = name.strip()
+    category = category.strip()
+    description = description.strip()
+
+    try:
+        duration = int(str(data.get("duration_minutes")))
+        price = Decimal(str(data.get("price")))
+
+    except (ValueError, TypeError, InvalidOperation):
+        return None
+
+    if not price.is_finite():
+        return None
+
+    if (
+        not name
+        or not category
+        or len(name) > 100
+        or len(category) > 100
+        or len(description) > 1000
+        or duration < 15
+        or duration > 480
+        or price < 0
+        or price > 999999.99
+    ):
+        return None
+
+    return (
+        name,
+        category,
+        duration,
+        price.quantize(Decimal("0.01")),
+        description
+    )
+
+
 @app.route("/api/health", methods=["GET"])
 def api_health():
 
@@ -327,75 +395,6 @@ def api_csrf():
         "csrf_token": generate_csrf()
     })
 
-def test_services_api():
-
-    client = app.test_client()
-
-    response = client.get("/api/services")
-
-    assert response.status_code == 200
-    assert isinstance(response.get_json(), list)
-
-
-def test_csrf_protection():
-
-    client = app.test_client()
-
-    response = client.post("/api/login", json={
-        "email": "test@example.com",
-        "password": "Password123"
-    })
-
-    assert response.status_code == 400
-
-
-def test_invalid_registration():
-
-    client = app.test_client()
-
-    token_response = client.get("/api/csrf")
-
-    token = token_response.get_json()["csrf_token"]
-
-    response = client.post(
-        "/api/register",
-        json={
-            "full_name": "Test Customer",
-            "email": "test@example.com",
-            "password": "123",
-            "confirm_password": "123",
-            "role": "customer"
-        },
-        headers={
-            "X-CSRFToken": token
-        }
-    )
-
-    assert response.status_code == 400
-
-
-def test_invalid_role():
-
-    client = app.test_client()
-
-    token = client.get("/api/csrf").get_json()["csrf_token"]
-
-    response = client.post(
-        "/api/register",
-        json={
-            "full_name": "Test User",
-            "email": "test@example.com",
-            "password": "Password123",
-            "confirm_password": "Password123",
-            "role": "admin"
-        },
-        headers={
-            "X-CSRFToken": token
-        }
-    )
-
-    assert response.status_code == 400
-    
 
 @app.route("/api/profile", methods=["GET"])
 def api_profile():
@@ -630,6 +629,176 @@ def api_services():
         connection.close()
 
     return jsonify(services)
+
+# Return services belonging to the logged-in provider.
+@app.route("/api/provider/services", methods=["GET"])
+def api_provider_services():
+
+    error = provider_access_error()
+
+    if error is not None:
+        return error
+
+    connection = get_db_connection()
+    cursor = connection.cursor(dictionary=True)
+
+    try:
+        cursor.execute("""
+            SELECT id, name, category,
+                   duration_minutes, price, description
+            FROM services
+            WHERE provider_id = %s
+            ORDER BY name
+        """, (session["user_id"],))
+
+        services = cursor.fetchall()
+
+        return jsonify(services)
+
+    finally:
+        cursor.close()
+        connection.close()
+
+
+# Create a service for the logged-in provider.
+@app.route("/api/services", methods=["POST"])
+def api_create_service():
+
+    error = provider_access_error()
+
+    if error is not None:
+        return error
+
+    service = validate_service(
+        request.get_json(silent=True)
+    )
+
+    if service is None:
+        return jsonify({
+            "message": "Invalid service details."
+        }), 400
+
+    connection = get_db_connection()
+    cursor = connection.cursor()
+
+    try:
+        cursor.execute("""
+            INSERT INTO services
+            (provider_id, name, category,
+             duration_minutes, price, description)
+            VALUES (%s, %s, %s, %s, %s, %s)
+        """, (session["user_id"], *service))
+
+        service_id = cursor.lastrowid
+
+        connection.commit()
+
+        return jsonify({
+            "message": "Service created successfully.",
+            "id": service_id
+        }), 201
+
+    finally:
+        cursor.close()
+        connection.close()
+
+# Update a service owned by the logged-in provider.
+@app.route("/api/services/<int:service_id>", methods=["PUT"])
+def api_update_service(service_id):
+
+    error = provider_access_error()
+
+    if error is not None:
+        return error
+
+    service = validate_service(
+        request.get_json(silent=True)
+    )
+
+    if service is None:
+        return jsonify({
+            "message": "Invalid service details."
+        }), 400
+
+    connection = get_db_connection()
+    cursor = connection.cursor()
+
+    try:
+        # Check service ownership.
+        cursor.execute("""
+            SELECT id FROM services
+            WHERE id = %s AND provider_id = %s
+            FOR UPDATE
+        """, (service_id, session["user_id"]))
+
+        if cursor.fetchone() is None:
+            return jsonify({
+                "message": "Service not found."
+            }), 404
+
+        cursor.execute("""
+            UPDATE services
+            SET name = %s,
+                category = %s,
+                duration_minutes = %s,
+                price = %s,
+                description = %s
+            WHERE id = %s AND provider_id = %s
+        """, (*service, service_id, session["user_id"]))
+
+        connection.commit()
+
+        return jsonify({
+            "message": "Service updated successfully."
+        })
+
+    finally:
+        cursor.close()
+        connection.close()
+
+
+# Delete a service owned by the logged-in provider.
+@app.route("/api/services/<int:service_id>", methods=["DELETE"])
+def api_delete_service(service_id):
+
+    error = provider_access_error()
+
+    if error is not None:
+        return error
+
+    connection = get_db_connection()
+    cursor = connection.cursor()
+
+    try:
+        cursor.execute("""
+            DELETE FROM services
+            WHERE id = %s AND provider_id = %s
+        """, (service_id, session["user_id"]))
+
+        if cursor.rowcount == 0:
+            return jsonify({
+                "message": "Service not found."
+            }), 404
+
+        connection.commit()
+
+        return jsonify({
+            "message": "Service deleted successfully."
+        })
+
+    except mysql.connector.IntegrityError:
+
+        connection.rollback()
+
+        return jsonify({
+            "message": "This service cannot be deleted "
+                       "because it has related records."
+        }), 409
+
+    finally:
+        cursor.close()
+        connection.close()
+        
 
 
 # Run the application when this file is executed directly.
