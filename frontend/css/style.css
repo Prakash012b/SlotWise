@@ -1,0 +1,44 @@
+body {
+    background-color: #f5f7fa;
+    font-family: Arial, sans-serif;
+}
+
+.navbar {
+    background-color: #2563eb;
+}
+
+.navbar-brand,
+.nav-link {
+    color: white;
+}
+
+.nav-link:hover {
+    color: #dddddd;
+}
+
+.hero {
+    background-color: #eaf2ff;
+    padding: 60px 20px;
+    text-align: center;
+}
+
+.form-container {
+    max-width: 420px;
+    margin: 40px auto;
+    background-color: white;
+    padding: 25px;
+    border: 1px solid #dddddd;
+    border-radius: 6px;
+}
+
+.card {
+    margin-bottom: 15px;
+}
+
+footer {
+    background-color: #243447;
+    color: white;
+    text-align: center;
+    padding: 15px;
+    margin-top: 40px;
+}

@@ -18,7 +18,7 @@ from flask import (
 )
 
 from werkzeug.security import generate_password_hash, check_password_hash
-from flask_wtf.csrf import CSRFProtect
+from flask_wtf.csrf import CSRFProtect, generate_csrf, CSRFError
 from db import get_db_connection
 
 # Create the Flask application.
@@ -27,15 +27,19 @@ app = Flask(__name__)
 # Configure the secret key used for Flask sessions.
 app.config["SECRET_KEY"] = os.environ["SECRET_KEY"]
 
-# Protect POST requests against CSRF attacks.
-csrf = CSRFProtect(app)
-
 # Prevent JavaScript from reading the session cookie.
 app.config["SESSION_COOKIE_HTTPONLY"] = True
 
 # Reduce cross-site cookie usage.
 app.config["SESSION_COOKIE_SAMESITE"] = "Lax"
 
+
+app.config["SESSION_COOKIE_SECURE"] = (
+    os.getenv("COOKIE_SECURE", "false").lower() == "true"
+)
+
+# Protect POST requests against CSRF attacks.
+csrf = CSRFProtect(app)
 
 
 # Homepage route.
@@ -289,6 +293,343 @@ def logout():
     flash("You have been logged out.")
 
     return redirect(url_for("login"))
+
+
+@app.route("/api/health", methods=["GET"])
+def api_health():
+
+    return jsonify({
+        "status": "ok",
+        "application": "SlotWise"
+    })
+
+@app.route("/api/session", methods=["GET"])
+def api_session():
+
+    # Check whether the user is logged in.
+    if "user_id" not in session:
+        return jsonify({
+            "authenticated": False
+        })
+
+    return jsonify({
+        "authenticated": True,
+        "user_id": session["user_id"],
+        "full_name": session["full_name"],
+        "role": session["role"]
+    })
+
+
+@app.route("/api/csrf", methods=["GET"])
+def api_csrf():
+
+    return jsonify({
+        "csrf_token": generate_csrf()
+    })
+
+def test_services_api():
+
+    client = app.test_client()
+
+    response = client.get("/api/services")
+
+    assert response.status_code == 200
+    assert isinstance(response.get_json(), list)
+
+
+def test_csrf_protection():
+
+    client = app.test_client()
+
+    response = client.post("/api/login", json={
+        "email": "test@example.com",
+        "password": "Password123"
+    })
+
+    assert response.status_code == 400
+
+
+def test_invalid_registration():
+
+    client = app.test_client()
+
+    token_response = client.get("/api/csrf")
+
+    token = token_response.get_json()["csrf_token"]
+
+    response = client.post(
+        "/api/register",
+        json={
+            "full_name": "Test Customer",
+            "email": "test@example.com",
+            "password": "123",
+            "confirm_password": "123",
+            "role": "customer"
+        },
+        headers={
+            "X-CSRFToken": token
+        }
+    )
+
+    assert response.status_code == 400
+
+
+def test_invalid_role():
+
+    client = app.test_client()
+
+    token = client.get("/api/csrf").get_json()["csrf_token"]
+
+    response = client.post(
+        "/api/register",
+        json={
+            "full_name": "Test User",
+            "email": "test@example.com",
+            "password": "Password123",
+            "confirm_password": "Password123",
+            "role": "admin"
+        },
+        headers={
+            "X-CSRFToken": token
+        }
+    )
+
+    assert response.status_code == 400
+    
+
+@app.route("/api/profile", methods=["GET"])
+def api_profile():
+
+    if "user_id" not in session:
+        return jsonify({
+            "message": "Please log in."
+        }), 401
+
+    connection = get_db_connection()
+    cursor = connection.cursor(dictionary=True)
+
+    try:
+        cursor.execute("""
+            SELECT id, full_name, email, role
+            FROM users
+            WHERE id = %s
+        """, (session["user_id"],))
+
+        user = cursor.fetchone()
+
+    finally:
+        cursor.close()
+        connection.close()
+
+    if not user:
+        return jsonify({
+            "message": "User not found."
+        }), 404
+
+    return jsonify(user)
+
+@app.errorhandler(CSRFError)
+def handle_csrf_error(error):
+
+    if request.path.startswith("/api/"):
+        return jsonify({
+            "message": "Invalid or missing security token."
+        }), 400
+
+    return "Invalid or missing security token.", 400
+
+
+@app.route("/api/register", methods=["POST"])
+def api_register():
+
+    data = request.get_json(silent=True)
+
+    if not isinstance(data, dict):
+        return jsonify({
+            "message": "Invalid request."
+        }), 400
+
+    # Read submitted registration information.
+    full_name = data.get("full_name", "")
+    email = data.get("email", "")
+    password = data.get("password", "")
+    confirm_password = data.get("confirm_password", "")
+    role = data.get("role", "")
+
+    # Check that submitted values are strings.
+    if not all(isinstance(value, str) for value in [
+        full_name, email, password, confirm_password, role
+    ]):
+        return jsonify({
+            "message": "Invalid registration information."
+        }), 400
+
+    full_name = full_name.strip()
+    email = email.strip().lower()
+
+    # Validate registration information.
+    if not full_name or len(full_name) > 100:
+        return jsonify({
+            "message": "Enter a valid name."
+        }), 400
+
+    if "@" not in email or len(email) > 150:
+        return jsonify({
+            "message": "Enter a valid email address."
+        }), 400
+
+    if len(password) < 8 or len(password) > 128:
+        return jsonify({
+            "message": "Password must contain 8 to 128 characters."
+        }), 400
+
+    if password != confirm_password:
+        return jsonify({
+            "message": "Passwords do not match."
+        }), 400
+
+    if role not in ["customer", "provider"]:
+        return jsonify({
+            "message": "Invalid account type."
+        }), 400
+
+    # Hash the password before storing it.
+    password_hash = generate_password_hash(password)
+
+    connection = get_db_connection()
+    cursor = connection.cursor(dictionary=True)
+
+    try:
+        cursor.execute("""
+            SELECT id FROM users WHERE email = %s
+        """, (email,))
+
+        if cursor.fetchone():
+            return jsonify({
+                "message": "Email is already registered."
+            }), 409
+
+        cursor.execute("""
+            INSERT INTO users
+            (full_name, email, password_hash, role)
+            VALUES (%s, %s, %s, %s)
+        """, (full_name, email, password_hash, role))
+
+        connection.commit()
+
+    except mysql.connector.IntegrityError:
+        connection.rollback()
+
+        return jsonify({
+            "message": "Unable to register this account."
+        }), 409
+
+    finally:
+        cursor.close()
+        connection.close()
+
+    return jsonify({
+        "message": "Registration successful."
+    }), 201
+
+
+@app.route("/api/login", methods=["POST"])
+def api_login():
+
+    data = request.get_json(silent=True)
+
+    if not isinstance(data, dict):
+        return jsonify({
+            "message": "Invalid request."
+        }), 400
+
+    email = data.get("email", "")
+    password = data.get("password", "")
+
+    if not isinstance(email, str) or not isinstance(password, str):
+        return jsonify({
+            "message": "Invalid credentials."
+        }), 400
+
+    email = email.strip().lower()
+
+    if not email or not password or len(password) > 128:
+        return jsonify({
+            "message": "Invalid email or password."
+        }), 400
+
+    connection = get_db_connection()
+    cursor = connection.cursor(dictionary=True)
+
+    try:
+        cursor.execute("""
+            SELECT * FROM users
+            WHERE email = %s
+        """, (email,))
+
+        user = cursor.fetchone()
+
+    finally:
+        cursor.close()
+        connection.close()
+
+    # Verify the password.
+    if not user or not check_password_hash(
+        user["password_hash"], password
+    ):
+        return jsonify({
+            "message": "Invalid email or password."
+        }), 401
+
+    if user["role"] not in ["customer", "provider"]:
+        return jsonify({
+            "message": "Invalid account role."
+        }), 403
+
+    # Create the authenticated session.
+    session.clear()
+
+    session["user_id"] = user["id"]
+    session["full_name"] = user["full_name"]
+    session["role"] = user["role"]
+
+    return jsonify({
+        "message": "Login successful.",
+        "full_name": user["full_name"],
+        "role": user["role"]
+    })
+
+
+@app.route("/api/logout", methods=["POST"])
+def api_logout():
+
+    session.clear()
+
+    return jsonify({
+        "message": "Logout successful."
+    })
+
+@app.route("/api/services", methods=["GET"])
+def api_services():
+
+    connection = get_db_connection()
+    cursor = connection.cursor(dictionary=True)
+
+    try:
+        cursor.execute("""
+            SELECT id, name, category,
+                   duration_minutes, price, description
+            FROM services
+            ORDER BY name
+        """)
+
+        services = cursor.fetchall()
+
+    finally:
+        cursor.close()
+        connection.close()
+
+    return jsonify(services)
 
 
 # Run the application when this file is executed directly.

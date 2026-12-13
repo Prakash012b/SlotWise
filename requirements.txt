@@ -1,3 +1,5 @@
 Flask>=3.1,<4.0
 mysql-connector-python
 Flask-WTF
+gunicorn
+pytest
