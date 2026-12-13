@@ -6,6 +6,9 @@ import os
 import mysql.connector
 
 from decimal import Decimal, InvalidOperation
+from werkzeug.security import generate_password_hash, check_password_hash
+from flask_wtf.csrf import CSRFProtect, generate_csrf, CSRFError
+from db import get_db_connection
 from flask import (
     Flask,
     render_template,
@@ -17,10 +20,19 @@ from flask import (
     flash,
     abort
 )
+## importing the scheduling library
+from scheduler import (
+    calculate_end_time,
+    generate_time_slots,
+    validate_booking_time,
+    has_overlap,
+    OPENING_TIME,
+    CLOSING_TIME
+)
+from datetime import datetime, date, time, timedelta
+from zoneinfo import ZoneInfo
 
-from werkzeug.security import generate_password_hash, check_password_hash
-from flask_wtf.csrf import CSRFProtect, generate_csrf, CSRFError
-from db import get_db_connection
+
 
 # Create the Flask application.
 app = Flask(__name__)
@@ -798,8 +810,435 @@ def api_delete_service(service_id):
     finally:
         cursor.close()
         connection.close()
-        
 
+
+## booking helper functions : Starts
+
+# Use Irish local time for appointment scheduling.
+def current_local_time():
+
+    return datetime.now(ZoneInfo("Europe/Dublin"))
+
+
+# Check whether the logged-in user is a customer.
+def customer_access_error():
+
+    if "user_id" not in session:
+        return jsonify({
+            "message": "Please log in."
+        }), 401
+
+    if session.get("role") != "customer":
+        return jsonify({
+            "message": "Customer access required."
+        }), 403
+
+    return None
+
+
+# Convert a submitted date into a Python date object.
+def parse_appointment_date(value):
+
+    try:
+
+        selected_date = date.fromisoformat(value)
+
+    except (ValueError, TypeError):
+        return None
+
+    today = current_local_time().date()
+
+    # Allow appointments up to 90 days in advance.
+    if selected_date < today:
+        return None
+
+    if selected_date > today + timedelta(days=90):
+        return None
+
+    return selected_date
+
+
+# MySQL may return TIME values as timedelta objects.
+# Convert them into Python time objects for the scheduler.
+def convert_mysql_time(value):
+
+    if isinstance(value, timedelta):
+
+        return (
+            datetime.combine(date.today(), time.min)
+            + value
+        ).time()
+
+    return value
+
+
+# Retrieve all active appointments for a provider.
+def get_provider_bookings(
+    cursor,
+    provider_id,
+    appointment_date,
+    lock=False
+):
+
+    query = """
+        SELECT a.start_time, a.end_time
+        FROM appointments a
+        JOIN services s ON a.service_id = s.id
+        WHERE s.provider_id = %s
+        AND a.appointment_date = %s
+        AND a.status = 'booked'
+    """
+
+    # Use a locking read when confirming a booking.
+    if lock:
+        query += " FOR UPDATE"
+
+    cursor.execute(
+        query,
+        (provider_id, appointment_date)
+    )
+
+    records = cursor.fetchall()
+
+    # Convert database times into scheduler-compatible values.
+    return [
+        (
+            convert_mysql_time(record["start_time"]),
+            convert_mysql_time(record["end_time"])
+        )
+        for record in records
+    ]
+
+
+# Remove time slots that have already passed today.
+def remove_past_slots(slots, appointment_date):
+
+    now = current_local_time()
+
+    if appointment_date != now.date():
+        return slots
+
+    return [
+        slot for slot in slots
+        if time.fromisoformat(slot) > now.time()
+    ]
+
+##Booking helper functions ends##
+
+
+
+# Retrieve information about one selected service.
+@app.route("/api/services/<int:service_id>", methods=["GET"])
+def api_service_details(service_id):
+
+    connection = get_db_connection()
+    cursor = connection.cursor(dictionary=True)
+
+    try:
+
+        # Join the users table to retrieve the provider's name.
+        cursor.execute("""
+            SELECT s.id,
+                   s.name,
+                   s.category,
+                   s.duration_minutes,
+                   s.price,
+                   s.description,
+                   u.full_name AS provider_name
+            FROM services s
+            JOIN users u ON s.provider_id = u.id
+            WHERE s.id = %s
+        """, (service_id,))
+
+        service = cursor.fetchone()
+
+        if service is None:
+            return jsonify({
+                "message": "Service not found."
+            }), 404
+
+        return jsonify(service)
+
+    finally:
+
+        cursor.close()
+        connection.close()
+
+    # Generate available appointment times for a selected service.
+@app.route(
+    "/api/services/<int:service_id>/availability",
+    methods=["GET"]
+)
+def api_service_availability(service_id):
+
+    # Retrieve the date from the URL query parameter.
+    appointment_date = parse_appointment_date(
+        request.args.get("date")
+    )
+
+    if appointment_date is None:
+        return jsonify({
+            "message": "Invalid appointment date."
+        }), 400
+
+    connection = get_db_connection()
+    cursor = connection.cursor(dictionary=True)
+
+    try:
+
+        # Retrieve the provider and service duration.
+        cursor.execute("""
+            SELECT id, provider_id, duration_minutes
+            FROM services
+            WHERE id = %s
+        """, (service_id,))
+
+        service = cursor.fetchone()
+
+        if service is None:
+            return jsonify({
+                "message": "Service not found."
+            }), 404
+
+        # Retrieve the provider's existing appointments.
+        bookings = get_provider_bookings(
+            cursor,
+            service["provider_id"],
+            appointment_date
+        )
+
+        # Use the custom scheduling library.
+        slots = generate_time_slots(
+            OPENING_TIME,
+            CLOSING_TIME,
+            service["duration_minutes"],
+            bookings
+        )
+
+        slots = remove_past_slots(
+            slots,
+            appointment_date
+        )
+
+        return jsonify({
+            "service_id": service_id,
+            "date": appointment_date.isoformat(),
+            "available_slots": slots
+        })
+
+    finally:
+
+        cursor.close()
+        connection.close()
+
+# Create an appointment for an authenticated customer.
+@app.route("/api/appointments", methods=["POST"])
+def api_create_appointment():
+
+    error = customer_access_error()
+
+    if error is not None:
+        return error
+
+    data = request.get_json(silent=True)
+
+    if not isinstance(data, dict):
+        return jsonify({
+            "message": "Invalid booking information."
+        }), 400
+
+    # Validate the selected appointment date.
+    appointment_date = parse_appointment_date(
+        data.get("appointment_date")
+    )
+
+    if appointment_date is None:
+        return jsonify({
+            "message": "Invalid appointment date."
+        }), 400
+
+    # Validate the service ID and selected time.
+    try:
+
+        service_id = int(str(data.get("service_id")))
+
+        start_time = datetime.strptime(
+            data.get("start_time"),
+            "%H:%M"
+        ).time()
+
+        if service_id <= 0:
+            raise ValueError()
+
+    except (ValueError, TypeError):
+
+        return jsonify({
+            "message": "Invalid booking information."
+        }), 400
+
+    # Reject times that have already passed today.
+    now = current_local_time()
+
+    if (
+        appointment_date == now.date()
+        and start_time <= now.time()
+    ):
+        return jsonify({
+            "message": "Appointment time has already passed."
+        }), 400
+
+    connection = get_db_connection()
+    cursor = connection.cursor(dictionary=True)
+
+    try:
+
+        # Start a transaction to protect booking consistency.
+        connection.start_transaction()
+
+        cursor.execute("""
+            SELECT provider_id
+            FROM services
+            WHERE id = %s
+        """, (service_id,))
+
+        service = cursor.fetchone()
+
+        if service is None:
+            return jsonify({
+                "message": "Service not found."
+            }), 404
+
+        provider_id = service["provider_id"]
+
+        # Lock the provider record.
+        # Concurrent bookings for the same provider must wait.
+        cursor.execute("""
+            SELECT id
+            FROM users
+            WHERE id = %s
+            FOR UPDATE
+        """, (provider_id,))
+
+        cursor.fetchone()
+
+        # Recheck the service after obtaining the lock.
+        cursor.execute("""
+            SELECT provider_id, duration_minutes
+            FROM services
+            WHERE id = %s AND provider_id = %s
+            FOR UPDATE
+        """, (service_id, provider_id))
+
+        service = cursor.fetchone()
+
+        if service is None:
+            return jsonify({
+                "message": "Service not found."
+            }), 404
+
+        duration = service["duration_minutes"]
+
+        # Check whether the appointment fits working hours.
+        if not validate_booking_time(start_time, duration):
+
+            return jsonify({
+                "message": "Appointment is outside working hours."
+            }), 400
+
+        # Calculate the finishing time using the custom library.
+        end_time = calculate_end_time(
+            start_time,
+            duration
+        )
+
+        # Retrieve the latest bookings using a locking read.
+        bookings = get_provider_bookings(
+            cursor,
+            provider_id,
+            appointment_date,
+            lock=True
+        )
+
+        # Check for overlapping appointments.
+        conflict = any(
+            has_overlap(
+                start_time,
+                end_time,
+                booked_start,
+                booked_end
+            )
+            for booked_start, booked_end in bookings
+        )
+
+        if conflict:
+            return jsonify({
+                "message": "This appointment time is already booked."
+            }), 409
+
+        # Ensure the requested time is a generated time slot.
+        available_slots = generate_time_slots(
+            OPENING_TIME,
+            CLOSING_TIME,
+            duration,
+            bookings
+        )
+
+        if start_time.strftime("%H:%M") not in available_slots:
+
+            return jsonify({
+                "message": "Please select an available time slot."
+            }), 400
+
+        # Save the appointment using the authenticated customer ID.
+        cursor.execute("""
+            INSERT INTO appointments
+            (
+                customer_id,
+                service_id,
+                appointment_date,
+                start_time,
+                end_time,
+                status
+            )
+            VALUES (%s, %s, %s, %s, %s, %s)
+        """, (
+            session["user_id"],
+            service_id,
+            appointment_date,
+            start_time.strftime("%H:%M:%S"),
+            end_time.strftime("%H:%M:%S"),
+            "booked"
+        ))
+
+        appointment_id = cursor.lastrowid
+
+        # Permanently save the successful transaction.
+        connection.commit()
+
+        return jsonify({
+            "message": "Appointment booked successfully.",
+            "appointment_id": appointment_id
+        }), 201
+
+    except mysql.connector.Error:
+
+        connection.rollback()
+
+        app.logger.exception("Appointment booking failed.")
+
+        return jsonify({
+            "message": "Unable to complete booking. Please try again."
+        }), 500
+
+    finally:
+
+        # Release any remaining transaction locks.
+        if connection.in_transaction:
+            connection.rollback()
+
+        cursor.close()
+        connection.close()
+        
 
 # Run the application when this file is executed directly.
 if __name__ == "__main__":
