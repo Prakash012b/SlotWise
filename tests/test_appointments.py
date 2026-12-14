@@ -252,3 +252,62 @@ def test_booking_integration():
 
         cursor.close()
         connection.close()
+
+
+# Guests must not be allowed to view private appointments.
+def test_guest_view_appointments():
+
+    client = app.test_client()
+
+    response = client.get("/api/appointments")
+
+    assert response.status_code == 401
+
+
+# Guests must not be allowed to cancel appointments.
+def test_guest_cancel_appointment():
+
+    client = app.test_client()
+
+    token = client.get(
+        "/api/csrf"
+    ).get_json()["csrf_token"]
+
+    response = client.patch(
+        "/api/appointments/1/cancel",
+        headers={"X-CSRFToken": token}
+    )
+
+    assert response.status_code == 401
+
+
+# Customers must be able to retrieve their appointments.
+def test_customer_view_appointments():
+
+    client = app.test_client()
+
+    with client.session_transaction() as session:
+
+        session["user_id"] = 1
+        session["role"] = "customer"
+
+    response = client.get("/api/appointments")
+
+    assert response.status_code == 200
+    assert isinstance(response.get_json(), list)
+
+
+# Providers must be able to retrieve their appointments.
+def test_provider_view_appointments():
+
+    client = app.test_client()
+
+    with client.session_transaction() as session:
+
+        session["user_id"] = 1
+        session["role"] = "provider"
+
+    response = client.get("/api/appointments")
+
+    assert response.status_code == 200
+    assert isinstance(response.get_json(), list)

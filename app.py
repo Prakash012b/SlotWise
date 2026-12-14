@@ -1238,6 +1238,232 @@ def api_create_appointment():
 
         cursor.close()
         connection.close()
+
+
+# Retrieve appointments belonging to the logged-in user.
+@app.route("/api/appointments", methods=["GET"])
+def api_view_appointments():
+
+    # Prevent unauthenticated access.
+    if "user_id" not in session:
+
+        return jsonify({
+            "message": "Please log in."
+        }), 401
+
+    user_id = session["user_id"]
+
+    role = session.get("role")
+
+    connection = get_db_connection()
+
+    cursor = connection.cursor(dictionary=True)
+
+    try:
+
+        # Retrieve appointment, service and user information.
+        query = """
+            SELECT
+                a.id,
+                a.service_id,
+                a.appointment_date,
+                a.start_time,
+                a.end_time,
+                a.status,
+                s.name AS service_name,
+                s.price,
+                c.full_name AS customer_name,
+                p.full_name AS provider_name
+            FROM appointments a
+            JOIN services s
+                ON a.service_id = s.id
+            JOIN users c
+                ON a.customer_id = c.id
+            JOIN users p
+                ON s.provider_id = p.id
+        """
+
+        # Customers can only view their own appointments.
+        if role == "customer":
+
+            query += " WHERE a.customer_id = %s"
+
+        # Providers can only view appointments for their services.
+        elif role == "provider":
+
+            query += " WHERE s.provider_id = %s"
+
+        else:
+
+            return jsonify({
+                "message": "Access denied."
+            }), 403
+
+        # Display appointments in date and time order.
+        query += """
+            ORDER BY a.appointment_date DESC,
+                     a.start_time DESC
+        """
+
+        cursor.execute(query, (user_id,))
+
+        appointments = cursor.fetchall()
+
+        # Convert MySQL date and time values into JSON strings.
+        for appointment in appointments:
+
+            appointment["appointment_date"] = (
+                appointment["appointment_date"].isoformat()
+            )
+
+            appointment["start_time"] = (
+                convert_mysql_time(
+                    appointment["start_time"]
+                ).strftime("%H:%M")
+            )
+
+            appointment["end_time"] = (
+                convert_mysql_time(
+                    appointment["end_time"]
+                ).strftime("%H:%M")
+            )
+
+        return jsonify(appointments)
+
+    finally:
+
+        cursor.close()
+        connection.close()
+
+
+# Cancel an existing appointment.
+@app.route(
+    "/api/appointments/<int:appointment_id>/cancel",
+    methods=["PATCH"]
+)
+def api_cancel_appointment(appointment_id):
+
+    # Only authenticated users can cancel appointments.
+    if "user_id" not in session:
+
+        return jsonify({
+            "message": "Please log in."
+        }), 401
+
+    user_id = session["user_id"]
+
+    role = session.get("role")
+
+    if role not in ["customer", "provider"]:
+
+        return jsonify({
+            "message": "Access denied."
+        }), 403
+
+    connection = get_db_connection()
+
+    cursor = connection.cursor(dictionary=True)
+
+    try:
+
+        # Begin a transaction before updating the appointment.
+        connection.start_transaction()
+
+        query = """
+            SELECT
+                a.id,
+                a.status,
+                a.appointment_date,
+                a.start_time
+            FROM appointments a
+            JOIN services s
+                ON a.service_id = s.id
+            WHERE a.id = %s
+        """
+
+        # Check that the appointment belongs to this user.
+        if role == "customer":
+
+            query += " AND a.customer_id = %s"
+
+        else:
+
+            query += " AND s.provider_id = %s"
+
+        # Lock the selected appointment during cancellation.
+        query += " FOR UPDATE"
+
+        cursor.execute(
+            query,
+            (appointment_id, user_id)
+        )
+
+        appointment = cursor.fetchone()
+
+        # Do not expose appointments belonging to other users.
+        if appointment is None:
+
+            return jsonify({
+                "message": "Appointment not found."
+            }), 404
+
+        # Prevent repeated cancellation.
+        if appointment["status"] != "booked":
+
+            return jsonify({
+                "message": "Appointment is not active."
+            }), 409
+
+        now = current_local_time()
+
+        appointment_start = datetime.combine(
+            appointment["appointment_date"],
+            convert_mysql_time(
+                appointment["start_time"]
+            )
+        )
+
+        # Prevent cancellation after the appointment has started.
+        if appointment_start <= now.replace(tzinfo=None):
+
+            return jsonify({
+                "message": "Past appointments cannot be cancelled."
+            }), 400
+
+        # Update the status instead of deleting the record.
+        cursor.execute("""
+            UPDATE appointments
+            SET status = 'cancelled'
+            WHERE id = %s
+        """, (appointment_id,))
+
+        connection.commit()
+
+        return jsonify({
+            "message": "Appointment cancelled successfully."
+        })
+
+    except mysql.connector.Error:
+
+        connection.rollback()
+
+        app.logger.exception(
+            "Appointment cancellation failed."
+        )
+
+        return jsonify({
+            "message": "Unable to cancel appointment."
+        }), 500
+
+    finally:
+
+        # Release transaction locks if an error occurred.
+        if connection.in_transaction:
+            connection.rollback()
+
+        cursor.close()
+        connection.close()
+
         
 
 # Run the application when this file is executed directly.

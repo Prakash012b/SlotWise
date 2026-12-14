@@ -15,17 +15,31 @@
 
 <body>
 
-    <nav class="navbar px-3">
-        <a href="/provider_dashboard.html">SlotWise</a>
+    <!-- Provider navigation bar -->
+    <nav class="navbar navbar-dark px-3">
 
-        <div>
-            <a href="/provider_dashboard.html">Dashboard</a>
+        <!-- Logo links back to the provider dashboard -->
+        <a class="navbar-brand"
+        href="/provider_dashboard.html">
+            SlotWise
+        </a>
 
-            <button class="btn btn-light btn-sm"
+        <!-- Provider navigation options -->
+        <div class="d-flex align-items-center gap-3">
+
+            <a class="nav-link text-white"
+            href="/provider_dashboard.html">
+                Dashboard
+            </a>
+
+            <button type="button"
+                    class="btn btn-light btn-sm"
                     onclick="logout()">
                 Logout
             </button>
+
         </div>
+
     </nav>
 
     <main class="container py-4">

@@ -47,6 +47,19 @@ async function loadServices() {
                 description
             );
 
+            // Create a link to the appointment booking page.
+            const bookButton = document.createElement("a");
+
+            bookButton.textContent = "Book Appointment";
+
+            bookButton.className = "btn btn-primary mt-2";
+
+            // Include the selected service ID in the page URL.
+            bookButton.href =
+                "/book_appointment.html?id=" + service.id;
+
+            // Add the booking button to the service card.
+            card.appendChild(bookButton);
             column.appendChild(card);
 
             serviceList.appendChild(column);
@@ -61,29 +74,67 @@ async function loadServices() {
 }
 
 
-// Display navigation based on the user's session.
+// Display navigation according to the user's login status.
 async function loadNavigation() {
-
-    const user = await apiRequest("/api/session");
 
     const navigation = document.getElementById("navigation");
 
-    if (user.authenticated) {
+    const logo = document.getElementById("logo");
 
-        const dashboard = dashboardPage(user.role);
+    try {
 
-        navigation.innerHTML =
-            `<a class="nav-link" href="${dashboard}">Dashboard</a>`;
+        // Retrieve the current user's session information.
+        const user = await apiRequest("/api/session");
 
-        document.getElementById("logo").href = dashboard;
+        if (user.authenticated) {
 
-    } else {
+            // Select the correct dashboard for the user's role.
+            const dashboard = dashboardPage(user.role);
 
-        navigation.innerHTML = `
-            <a class="nav-link" href="/">Home</a>
-            <a class="nav-link" href="/login.html">Login</a>
-            <a class="nav-link" href="/register.html">Register</a>
-        `;
+            // The logo returns the user to their dashboard.
+            logo.href = dashboard;
+
+            // Display navigation for authenticated users.
+            navigation.innerHTML = `
+                <a class="nav-link text-white"
+                   href="${dashboard}">
+                    Dashboard
+                </a>
+
+                <button type="button"
+                        class="btn btn-light btn-sm"
+                        onclick="logout()">
+                    Logout
+                </button>
+            `;
+
+        } else {
+
+            // Guests return to the public homepage.
+            logo.href = "/index.html";
+
+            // Display navigation for unauthenticated users.
+            navigation.innerHTML = `
+                <a class="nav-link text-white"
+                   href="/index.html">
+                    Home
+                </a>
+
+                <a class="nav-link text-white"
+                   href="/login.html">
+                    Login
+                </a>
+
+                <a class="nav-link text-white"
+                   href="/register.html">
+                    Register
+                </a>
+            `;
+        }
+
+    } catch (error) {
+
+        showMessage(error.message);
     }
 }
 
