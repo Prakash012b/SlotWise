@@ -872,41 +872,48 @@ def convert_mysql_time(value):
     return value
 
 
-# Retrieve all active appointments for a provider.
+# Retrieve active appointments belonging to a provider.
 def get_provider_bookings(
     cursor,
     provider_id,
     appointment_date,
-    lock=False
+    lock=False,
+    exclude_appointment_id=None
 ):
 
     query = """
         SELECT a.start_time, a.end_time
         FROM appointments a
-        JOIN services s ON a.service_id = s.id
+        JOIN services s
+            ON a.service_id = s.id
         WHERE s.provider_id = %s
         AND a.appointment_date = %s
         AND a.status = 'booked'
     """
 
-    # Use a locking read when confirming a booking.
+    parameters = [provider_id, appointment_date]
+
+    # Ignore the appointment being rescheduled.
+    if exclude_appointment_id is not None:
+
+        query += " AND a.id != %s"
+
+        parameters.append(exclude_appointment_id)
+
+    # Lock matching records when performing an update.
     if lock:
+
         query += " FOR UPDATE"
 
-    cursor.execute(
-        query,
-        (provider_id, appointment_date)
-    )
+    cursor.execute(query, tuple(parameters))
 
-    records = cursor.fetchall()
-
-    # Convert database times into scheduler-compatible values.
+    # Convert MySQL time values into Python time objects.
     return [
         (
             convert_mysql_time(record["start_time"]),
             convert_mysql_time(record["end_time"])
         )
-        for record in records
+        for record in cursor.fetchall()
     ]
 
 
@@ -1464,6 +1471,249 @@ def api_cancel_appointment(appointment_id):
         cursor.close()
         connection.close()
 
+
+# Allow customers to change the date and time of a booking.
+@app.route(
+    "/api/appointments/<int:appointment_id>/reschedule",
+    methods=["PATCH"]
+)
+def api_reschedule_appointment(appointment_id):
+
+    # Only authenticated customers can reschedule.
+    access_error = customer_access_error()
+
+    if access_error:
+        return access_error
+
+    data = request.get_json(silent=True)
+
+    # Validate the submitted JSON information.
+    if not isinstance(data, dict):
+
+        return jsonify({
+            "message": "Invalid appointment information."
+        }), 400
+
+    # Validate the requested appointment date.
+    appointment_date = parse_appointment_date(
+        data.get("appointment_date")
+    )
+
+    if appointment_date is None:
+
+        return jsonify({
+            "message": "Invalid appointment date."
+        }), 400
+
+    # Convert the submitted time into a Python time object.
+    try:
+
+        start_time = datetime.strptime(
+            data.get("start_time"),
+            "%H:%M"
+        ).time()
+
+    except (ValueError, TypeError):
+
+        return jsonify({
+            "message": "Invalid appointment time."
+        }), 400
+
+    connection = get_db_connection()
+
+    cursor = connection.cursor(dictionary=True)
+
+    try:
+
+        connection.start_transaction()
+
+        # Find the provider associated with this appointment.
+        cursor.execute("""
+            SELECT s.provider_id
+            FROM appointments a
+            JOIN services s
+                ON a.service_id = s.id
+            WHERE a.id = %s
+            AND a.customer_id = %s
+        """, (
+            appointment_id,
+            session["user_id"]
+        ))
+
+        record = cursor.fetchone()
+
+        if record is None:
+
+            return jsonify({
+                "message": "Appointment not found."
+            }), 404
+
+        provider_id = record["provider_id"]
+
+        # Lock the provider record using the same approach
+        # as the original booking API.
+        cursor.execute("""
+            SELECT id FROM users
+            WHERE id = %s
+            FOR UPDATE
+        """, (provider_id,))
+
+        cursor.fetchone()
+
+        # Retrieve and lock the appointment being updated.
+        cursor.execute("""
+            SELECT
+                a.id,
+                a.status,
+                a.appointment_date,
+                a.start_time,
+                s.duration_minutes
+            FROM appointments a
+            JOIN services s
+                ON a.service_id = s.id
+            WHERE a.id = %s
+            AND a.customer_id = %s
+            FOR UPDATE
+        """, (
+            appointment_id,
+            session["user_id"],
+            provider_id
+        ))
+
+        appointment = cursor.fetchone()
+
+        if appointment is None:
+
+            return jsonify({
+                "message": "Appointment not found."
+            }), 404
+
+        # Cancelled appointments cannot be rescheduled.
+        if appointment["status"] != "booked":
+
+            return jsonify({
+                "message": "Appointment is not active."
+            }), 409
+
+        now = current_local_time().replace(tzinfo=None)
+
+        # Prevent changes to appointments that have started.
+        original_start = datetime.combine(
+            appointment["appointment_date"],
+            convert_mysql_time(
+                appointment["start_time"]
+            )
+        )
+
+        if original_start <= now:
+
+            return jsonify({
+                "message": "Past appointments cannot be rescheduled."
+            }), 400
+
+        # Prevent rescheduling to a time in the past.
+        new_start = datetime.combine(
+            appointment_date,
+            start_time
+        )
+
+        if new_start <= now:
+
+            return jsonify({
+                "message": "Please select a future appointment."
+            }), 400
+
+        duration = appointment["duration_minutes"]
+
+        # Use the custom scheduling library to validate time.
+        if not validate_booking_time(start_time, duration):
+
+            return jsonify({
+                "message": "Appointment is outside working hours."
+            }), 400
+
+        end_time = calculate_end_time(
+            start_time,
+            duration
+        )
+
+        # Retrieve existing bookings, excluding this appointment.
+        existing_bookings = get_provider_bookings(
+            cursor,
+            provider_id,
+            appointment_date,
+            lock=True,
+            exclude_appointment_id=appointment_id
+        )
+
+        # Prevent overlapping appointments.
+        for booked_start, booked_end in existing_bookings:
+
+            if has_overlap(
+                start_time,
+                end_time,
+                booked_start,
+                booked_end
+            ):
+
+                return jsonify({
+                    "message": "This appointment time is already booked."
+                }), 409
+
+        # Ensure the requested time matches a valid generated slot.
+        available_slots = generate_time_slots(
+            OPENING_TIME,
+            CLOSING_TIME,
+            duration,
+            existing_bookings
+        )
+
+        if start_time.strftime("%H:%M") not in available_slots:
+
+            return jsonify({
+                "message": "Please select an available time slot."
+            }), 400
+
+        # Update the existing appointment rather than creating another.
+        cursor.execute("""
+            UPDATE appointments
+            SET appointment_date = %s,
+                start_time = %s,
+                end_time = %s
+            WHERE id = %s
+        """, (
+            appointment_date,
+            start_time.strftime("%H:%M:%S"),
+            end_time.strftime("%H:%M:%S"),
+            appointment_id
+        ))
+
+        connection.commit()
+
+        return jsonify({
+            "message": "Appointment rescheduled successfully."
+        })
+
+    except mysql.connector.Error:
+
+        connection.rollback()
+
+        app.logger.exception(
+            "Appointment rescheduling failed."
+        )
+
+        return jsonify({
+            "message": "Unable to reschedule appointment."
+        }), 500
+
+    finally:
+
+        # Release database locks and close the connection.
+        if connection.in_transaction:
+            connection.rollback()
+
+        cursor.close()
+        connection.close()
         
 
 # Run the application when this file is executed directly.

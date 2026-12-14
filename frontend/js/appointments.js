@@ -158,6 +158,28 @@ async function loadAppointments() {
                 !isPastAppointment(appointment)
             ) {
 
+                // Only customers can reschedule their own appointments.
+                if (currentUser.role === "customer") {
+
+                    const rescheduleButton =
+                        document.createElement("a");
+
+                    rescheduleButton.className =
+                        "btn btn-primary mt-2";
+
+                    rescheduleButton.textContent =
+                        "Reschedule Appointment";
+
+                    // Reuse the booking page and pass the appointment ID.
+                    rescheduleButton.href =
+                        "/book_appointment.html?id=" +
+                        appointment.service_id +
+                        "&appointment_id=" +
+                        appointment.id;
+
+                    card.appendChild(rescheduleButton);
+                }
+
                 const cancelButton =
                     document.createElement("button");
 

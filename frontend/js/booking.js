@@ -5,6 +5,13 @@ const parameters = new URLSearchParams(
 
 const serviceId = parameters.get("id");
 
+// An appointment ID indicates rescheduling mode.
+const appointmentId =
+    parameters.get("appointment_id");
+
+const isRescheduling =
+    appointmentId !== null;
+
 const dateInput = document.getElementById(
     "appointment-date"
 );
@@ -183,11 +190,40 @@ document.getElementById("booking-form")
 
         try {
 
-            const result = await apiRequest(
-                "/api/appointments",
-                "POST",
-                data
-            );
+            let result;
+
+            // Update an existing appointment when rescheduling.
+            if (isRescheduling) {
+
+                result = await apiRequest(
+                    "/api/appointments/" +
+                    appointmentId +
+                    "/reschedule",
+
+                    "PATCH",
+
+                    {
+                        appointment_date: data.appointment_date,
+                        start_time: data.start_time
+                    }
+                );
+
+                showMessage(result.message, true);
+
+                // Return to the appointment history after success.
+                window.location.href = "/appointments.html";
+
+                return;
+
+            } else {
+
+                // Create a new appointment during normal booking.
+                result = await apiRequest(
+                    "/api/appointments",
+                    "POST",
+                    data
+                );
+            }
 
             showMessage(result.message, true);
 
@@ -218,6 +254,49 @@ async function initialiseBooking() {
         if (!user) {
             return;
         }
+
+        // Configure the page when changing an existing booking.
+        if (isRescheduling) {
+
+            // Validate the appointment ID.
+            if (!/^[1-9]\d*$/.test(appointmentId)) {
+
+                showMessage("Invalid appointment ID.");
+
+                return;
+            }
+
+            // Retrieve only appointments belonging to this customer.
+            const appointments = await apiRequest(
+                "/api/appointments"
+            );
+
+            const appointment = appointments.find(
+                item => String(item.id) === appointmentId
+            );
+
+            // Ensure the appointment exists and matches the service.
+            if (
+                !appointment ||
+                appointment.status !== "booked" ||
+                String(appointment.service_id) !== serviceId
+            ) {
+
+                showMessage(
+                    "This appointment cannot be rescheduled."
+                );
+
+                return;
+            }
+
+            // Change the heading and confirmation button.
+            document.getElementById("page-title")
+                .textContent = "Reschedule Appointment";
+
+            confirmButton.textContent =
+                "Confirm Reschedule";
+        }
+
 
         // Reject missing or invalid service IDs.
         if (!serviceId || !/^[1-9]\d*$/.test(serviceId)) {
