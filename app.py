@@ -1006,29 +1006,31 @@ def api_service_details(service_id):
         connection.close()
 
 
-# Generate available appointment times for a selected service.
+# Retrieve available appointment slots for a selected service.
 @app.route(
     "/api/services/<int:service_id>/availability",
     methods=["GET"]
 )
 def api_service_availability(service_id):
 
-    # Retrieve the date from the URL query parameter.
+    # Retrieve and validate the selected appointment date.
     appointment_date = parse_appointment_date(
         request.args.get("date")
     )
 
     if appointment_date is None:
+
         return jsonify({
             "message": "Invalid appointment date."
         }), 400
 
     connection = get_db_connection()
+
     cursor = connection.cursor(dictionary=True)
 
     try:
 
-        # Retrieve the provider and service duration.
+        # Retrieve the selected service and its provider.
         cursor.execute("""
             SELECT id, provider_id, duration_minutes
             FROM services
@@ -1037,17 +1039,12 @@ def api_service_availability(service_id):
 
         service = cursor.fetchone()
 
+        # Ensure the requested service exists.
         if service is None:
+
             return jsonify({
                 "message": "Service not found."
             }), 404
-
-        # Retrieve the provider's existing appointments.
-        bookings = get_provider_bookings(
-            cursor,
-            service["provider_id"],
-            appointment_date
-        )
 
         # Retrieve the provider's configured working hours.
         opening_time, closing_time = get_provider_hours(
@@ -1055,7 +1052,16 @@ def api_service_availability(service_id):
             service["provider_id"]
         )
 
-        # Generate slots using the provider's actual working hours.
+        # Retrieve existing bookings to prevent overlapping
+        # appointments for the same provider.
+        existing_bookings = get_provider_bookings(
+            cursor,
+            service["provider_id"],
+            appointment_date
+        )
+
+        # Generate available slots using the custom
+        # scheduling library and provider working hours.
         available_slots = generate_time_slots(
             opening_time,
             closing_time,
@@ -1063,20 +1069,34 @@ def api_service_availability(service_id):
             existing_bookings
         )
 
-        slots = remove_past_slots(
-            slots,
+        # Remove time slots that have already passed.
+        available_slots = remove_past_slots(
+            available_slots,
             appointment_date
         )
 
+        # Return available appointment slots to the frontend.
         return jsonify({
             "service_id": service_id,
             "date": appointment_date.isoformat(),
-            "available_slots": slots
+            "available_slots": available_slots
         })
+
+    except mysql.connector.Error:
+
+        app.logger.exception(
+            "Unable to retrieve appointment availability."
+        )
+
+        return jsonify({
+            "message": "Unable to retrieve available time slots."
+        }), 500
 
     finally:
 
+        # Close database resources.
         cursor.close()
+
         connection.close()
 
 
@@ -1206,38 +1226,37 @@ def api_create_appointment():
                 "message": "Appointment is outside working hours."
             }), 400
 
-        # Calculate the finishing time using the custom library.
-        end_time = calculate_end_time(
-            start_time,
-            duration
-        )
-
-        # Retrieve the latest bookings using a locking read.
-        bookings = get_provider_bookings(
+       # Retrieve existing appointments for the provider.
+        # Lock the records during the booking transaction.
+        existing_bookings = get_provider_bookings(
             cursor,
             provider_id,
             appointment_date,
             lock=True
         )
 
+        # Calculate when the requested appointment will finish.
+        end_time = calculate_end_time(
+            start_time,
+            duration
+        )
 
-        # Check for overlapping appointments.
-        conflict = any(
-            has_overlap(
+        # Check whether the requested appointment overlaps
+        # with an existing provider appointment.
+        for booked_start, booked_end in existing_bookings:
+
+            if has_overlap(
                 start_time,
                 end_time,
                 booked_start,
                 booked_end
-            )
-            for booked_start, booked_end in bookings
-        )
+            ):
 
-        if conflict:
-            return jsonify({
-                "message": "This appointment time is already booked."
-            }), 409
+                return jsonify({
+                    "message": "This appointment time is already booked."
+                }), 409
 
-        # Generate valid slots using the configured working hours.
+        # Generate available slots using provider working hours.
         available_slots = generate_time_slots(
             opening_time,
             closing_time,
@@ -1245,12 +1264,13 @@ def api_create_appointment():
             existing_bookings
         )
 
+        # Ensure the requested time is a valid appointment slot.
         if start_time.strftime("%H:%M") not in available_slots:
 
             return jsonify({
                 "message": "Please select an available time slot."
             }), 400
-
+        
         # Save the appointment using the authenticated customer ID.
         cursor.execute("""
             INSERT INTO appointments
@@ -1527,6 +1547,7 @@ def api_cancel_appointment(appointment_id):
         connection.close()
 
 
+#reschedule
 # Allow customers to change the date and time of a booking.
 @app.route(
     "/api/appointments/<int:appointment_id>/reschedule",
@@ -1705,7 +1726,8 @@ def api_reschedule_appointment(appointment_id):
             duration
         )
 
-        # Retrieve existing bookings, excluding this appointment.
+        # Retrieve existing provider appointments.
+        # Exclude the appointment currently being rescheduled.
         existing_bookings = get_provider_bookings(
             cursor,
             provider_id,
@@ -1714,7 +1736,13 @@ def api_reschedule_appointment(appointment_id):
             exclude_appointment_id=appointment_id
         )
 
-        # Prevent overlapping appointments.
+        # Calculate the new appointment end time.
+        end_time = calculate_end_time(
+            start_time,
+            duration
+        )
+
+        # Check for conflicts with other appointments.
         for booked_start, booked_end in existing_bookings:
 
             if has_overlap(
@@ -1728,7 +1756,7 @@ def api_reschedule_appointment(appointment_id):
                     "message": "This appointment time is already booked."
                 }), 409
 
-        # Generate available replacement appointment times.
+        # Generate available slots using provider working hours.
         available_slots = generate_time_slots(
             opening_time,
             closing_time,
@@ -1736,6 +1764,7 @@ def api_reschedule_appointment(appointment_id):
             existing_bookings
         )
 
+        # Validate the selected replacement time.
         if start_time.strftime("%H:%M") not in available_slots:
 
             return jsonify({
