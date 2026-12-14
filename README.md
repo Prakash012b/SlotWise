@@ -69,3 +69,6 @@ Individual Cloud Application Development Project.
 #make Dockerfile
 #make compose.yaml and 
 docker compose up --build
+
+
+# docker compose up --build       to buid the project in docker
