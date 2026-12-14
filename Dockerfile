@@ -23,4 +23,4 @@ EXPOSE 5000
 
 # Start the production Flask application using Gunicorn.
 # Railway can provide its own PORT environment variable.
-CMD ["sh", "-c", "exec gunicorn --bind 0.0.0.0:${PORT:-5000} --workers 2 --threads 2 --access-logfile - --error-logfile - app:app"]
+CMD ["gunicorn", "--bind", "[::]:5000", "--workers", "2", "--threads", "2", "--access-logfile", "-", "--error-logfile", "-", "app:app"]
