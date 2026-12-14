@@ -4,7 +4,7 @@
 
 import os
 import mysql.connector
-
+import re
 from decimal import Decimal, InvalidOperation
 from werkzeug.security import generate_password_hash, check_password_hash
 from flask_wtf.csrf import CSRFProtect, generate_csrf, CSRFError
@@ -407,7 +407,7 @@ def api_csrf():
         "csrf_token": generate_csrf()
     })
 
-
+#
 @app.route("/api/profile", methods=["GET"])
 def api_profile():
 
@@ -438,6 +438,164 @@ def api_profile():
         }), 404
 
     return jsonify(user)
+
+
+# Allow authenticated users to update their own profiles.
+@app.route("/api/profile", methods=["PUT"])
+def api_update_profile():
+
+    # Ensure the user is authenticated.
+    if "user_id" not in session:
+
+        return jsonify({
+            "message": "Please log in."
+        }), 401
+
+    data = request.get_json(silent=True)
+
+    # Ensure valid JSON information was submitted.
+    if not isinstance(data, dict):
+
+        return jsonify({
+            "message": "Invalid profile information."
+        }), 400
+
+    # Only allow name and email updates.
+    # Prevent changes to roles, IDs and passwords.
+    if set(data.keys()) != {"full_name", "email"}:
+
+        return jsonify({
+            "message": "Only name and email can be updated."
+        }), 400
+
+    full_name = data.get("full_name")
+
+    email = data.get("email")
+
+    # Ensure both values are strings.
+    if not isinstance(full_name, str) or not isinstance(email, str):
+
+        return jsonify({
+            "message": "Invalid profile information."
+        }), 400
+
+    # Remove unnecessary spaces.
+    full_name = full_name.strip()
+
+    email = email.strip().lower()
+
+    # Validate the full name.
+    if not full_name or len(full_name) > 100:
+
+        return jsonify({
+            "message": "Please enter a valid full name."
+        }), 400
+
+    # Perform basic email format validation.
+    if (
+        len(email) > 150 or
+        not re.fullmatch(r"[^@\s]+@[^@\s]+\.[^@\s]+", email)
+    ):
+
+        return jsonify({
+            "message": "Please enter a valid email address."
+        }), 400
+
+    connection = get_db_connection()
+
+    cursor = connection.cursor(dictionary=True)
+
+    try:
+
+        # Use the authenticated user's ID.
+        user_id = session["user_id"]
+
+        # Verify the account exists.
+        cursor.execute("""
+            SELECT id
+            FROM users
+            WHERE id = %s
+        """, (user_id,))
+
+        if cursor.fetchone() is None:
+
+            return jsonify({
+                "message": "User not found."
+            }), 404
+
+        # Check whether another account uses this email.
+        cursor.execute("""
+            SELECT id
+            FROM users
+            WHERE email = %s
+            AND id != %s
+        """, (
+            email,
+            user_id
+        ))
+
+        if cursor.fetchone():
+
+            return jsonify({
+                "message": "Email address is already in use."
+            }), 409
+
+        # Update only the authenticated user's profile.
+        cursor.execute("""
+            UPDATE users
+            SET full_name = %s,
+                email = %s
+            WHERE id = %s
+        """, (
+            full_name,
+            email,
+            user_id
+        ))
+
+        connection.commit()
+
+        # Update the name stored in the user's session.
+        session["full_name"] = full_name
+
+        return jsonify({
+            "message": "Profile updated successfully."
+        })
+
+    except mysql.connector.IntegrityError as error:
+
+        connection.rollback()
+
+        # Handle duplicate emails, including simultaneous updates.
+        if error.errno == 1062:
+
+            return jsonify({
+                "message": "Email address is already in use."
+            }), 409
+
+        app.logger.exception("Profile integrity error.")
+
+        return jsonify({
+            "message": "Unable to update profile."
+        }), 500
+
+    except mysql.connector.Error:
+
+        connection.rollback()
+
+        app.logger.exception("Profile update failed.")
+
+        return jsonify({
+            "message": "Unable to update profile."
+        }), 500
+
+    finally:
+
+        # Close database resources.
+        cursor.close()
+
+        connection.close()
+
+        
 
 @app.errorhandler(CSRFError)
 def handle_csrf_error(error):
