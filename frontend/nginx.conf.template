@@ -15,6 +15,16 @@ server {
 
     index index.html;
 
+    # Use the DNS resolvers provided by the container.
+    # Refresh cached DNS records every 10 seconds.
+    resolver ${NGINX_LOCAL_RESOLVERS} valid=10s;
+    resolver_timeout 5s;
+
+    # Store the backend hostname in a variable.
+    # This allows Nginx to resolve it dynamically.
+    set $backend "${BACKEND_HOST}";
+
+
     # Serve static frontend pages.
     location / {
         try_files $uri $uri/ =404;
@@ -23,7 +33,11 @@ server {
     # Forward REST API requests to the Flask backend.
     location /api/ {
 
-        proxy_pass http://${BACKEND_HOST};
+        # Dynamically resolve the backend address.
+        proxy_pass http://$backend;
+
+        # Avoid long waits if the backend is unavailable.
+        proxy_connect_timeout 10s;
 
         # Preserve the original request host.
         proxy_set_header Host $http_host;
