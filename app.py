@@ -932,6 +932,40 @@ def remove_past_slots(slots, appointment_date):
 
 ##Booking helper functions ends##
 
+# Retrieve the working hours configured by a provider.
+def get_provider_hours(cursor, provider_id, lock=False):
+
+    query = """
+        SELECT opening_time, closing_time
+        FROM users
+        WHERE id = %s
+        AND role = 'provider'
+    """
+
+    # Use a locking read during booking transactions.
+    if lock:
+
+        query += " FOR UPDATE"
+
+    cursor.execute(query, (provider_id,))
+
+    provider = cursor.fetchone()
+
+    if provider is None:
+
+        raise ValueError("Provider not found.")
+
+    # Convert MySQL TIME values into Python time objects.
+    opening_time = convert_mysql_time(
+        provider["opening_time"]
+    )
+
+    closing_time = convert_mysql_time(
+        provider["closing_time"]
+    )
+
+    return opening_time, closing_time
+
 
 
 # Retrieve information about one selected service.
@@ -971,7 +1005,8 @@ def api_service_details(service_id):
         cursor.close()
         connection.close()
 
-    # Generate available appointment times for a selected service.
+
+# Generate available appointment times for a selected service.
 @app.route(
     "/api/services/<int:service_id>/availability",
     methods=["GET"]
@@ -1014,12 +1049,18 @@ def api_service_availability(service_id):
             appointment_date
         )
 
-        # Use the custom scheduling library.
-        slots = generate_time_slots(
-            OPENING_TIME,
-            CLOSING_TIME,
+        # Retrieve the provider's configured working hours.
+        opening_time, closing_time = get_provider_hours(
+            cursor,
+            service["provider_id"]
+        )
+
+        # Generate slots using the provider's actual working hours.
+        available_slots = generate_time_slots(
+            opening_time,
+            closing_time,
             service["duration_minutes"],
-            bookings
+            existing_bookings
         )
 
         slots = remove_past_slots(
@@ -1037,6 +1078,7 @@ def api_service_availability(service_id):
 
         cursor.close()
         connection.close()
+
 
 # Create an appointment for an authenticated customer.
 @app.route("/api/appointments", methods=["POST"])
@@ -1145,8 +1187,20 @@ def api_create_appointment():
 
         duration = service["duration_minutes"]
 
-        # Check whether the appointment fits working hours.
-        if not validate_booking_time(start_time, duration):
+       # Retrieve the provider's current working hours.
+        opening_time, closing_time = get_provider_hours(
+          cursor,
+          provider_id,
+          lock=True
+        )  
+
+        # Validate the booking against the provider's working hours.
+        if not validate_booking_time(
+            start_time,
+            duration,
+            opening_time,
+            closing_time
+        ):
 
             return jsonify({
                 "message": "Appointment is outside working hours."
@@ -1166,6 +1220,7 @@ def api_create_appointment():
             lock=True
         )
 
+
         # Check for overlapping appointments.
         conflict = any(
             has_overlap(
@@ -1182,12 +1237,12 @@ def api_create_appointment():
                 "message": "This appointment time is already booked."
             }), 409
 
-        # Ensure the requested time is a generated time slot.
+        # Generate valid slots using the configured working hours.
         available_slots = generate_time_slots(
-            OPENING_TIME,
-            CLOSING_TIME,
+            opening_time,
+            closing_time,
             duration,
-            bookings
+            existing_bookings
         )
 
         if start_time.strftime("%H:%M") not in available_slots:
@@ -1626,8 +1681,20 @@ def api_reschedule_appointment(appointment_id):
 
         duration = appointment["duration_minutes"]
 
-        # Use the custom scheduling library to validate time.
-        if not validate_booking_time(start_time, duration):
+        # Retrieve working hours before validating the new appointment.
+        opening_time, closing_time = get_provider_hours(
+            cursor,
+            provider_id,
+            lock=True
+        )
+
+        # Ensure the new appointment fits within working hours.
+        if not validate_booking_time(
+            start_time,
+            duration,
+            opening_time,
+            closing_time
+        ):
 
             return jsonify({
                 "message": "Appointment is outside working hours."
@@ -1661,10 +1728,10 @@ def api_reschedule_appointment(appointment_id):
                     "message": "This appointment time is already booked."
                 }), 409
 
-        # Ensure the requested time matches a valid generated slot.
+        # Generate available replacement appointment times.
         available_slots = generate_time_slots(
-            OPENING_TIME,
-            CLOSING_TIME,
+            opening_time,
+            closing_time,
             duration,
             existing_bookings
         )
@@ -1715,7 +1782,212 @@ def api_reschedule_appointment(appointment_id):
 
         cursor.close()
         connection.close()
-        
+
+
+# Retrieve the logged-in provider's working hours.
+@app.route("/api/provider/availability", methods=["GET"])
+def api_provider_availability():
+
+    # Restrict access to provider accounts.
+    access_error = provider_access_error()
+
+    if access_error:
+        return access_error
+
+    connection = get_db_connection()
+
+    cursor = connection.cursor(dictionary=True)
+
+    try:
+
+        opening_time, closing_time = get_provider_hours(
+            cursor,
+            session["user_id"]
+        )
+
+        return jsonify({
+
+            "opening_time": opening_time.strftime("%H:%M"),
+
+            "closing_time": closing_time.strftime("%H:%M")
+
+        })
+
+    except ValueError:
+
+        return jsonify({
+            "message": "Provider not found."
+        }), 404
+
+    finally:
+
+        cursor.close()
+
+        connection.close()
+
+
+# Allow providers to update their daily working hours.
+@app.route("/api/provider/availability", methods=["PUT"])
+def api_update_provider_availability():
+
+    access_error = provider_access_error()
+
+    if access_error:
+        return access_error
+
+    data = request.get_json(silent=True)
+
+    # Validate the submitted information.
+    if not isinstance(data, dict):
+
+        return jsonify({
+            "message": "Invalid working hours."
+        }), 400
+
+    try:
+
+        opening_time = datetime.strptime(
+            data.get("opening_time"),
+            "%H:%M"
+        ).time()
+
+        closing_time = datetime.strptime(
+            data.get("closing_time"),
+            "%H:%M"
+        ).time()
+
+    except (ValueError, TypeError):
+
+        return jsonify({
+            "message": "Invalid working hours."
+        }), 400
+
+    # Closing time must be after opening time.
+    if opening_time >= closing_time:
+
+        return jsonify({
+            "message": "Closing time must be after opening time."
+        }), 400
+
+    connection = get_db_connection()
+
+    cursor = connection.cursor(dictionary=True)
+
+    try:
+
+        connection.start_transaction()
+
+        provider_id = session["user_id"]
+
+        # Lock the provider record to coordinate with booking
+        # and rescheduling transactions.
+        get_provider_hours(
+            cursor,
+            provider_id,
+            lock=True
+        )
+
+        # Retrieve existing appointments for this provider.
+        cursor.execute("""
+            SELECT
+                a.appointment_date,
+                a.start_time,
+                a.end_time
+            FROM appointments a
+            JOIN services s
+                ON a.service_id = s.id
+            WHERE s.provider_id = %s
+            AND a.status = 'booked'
+            AND a.appointment_date >= %s
+            FOR UPDATE
+        """, (
+            provider_id,
+            current_local_time().date()
+        ))
+
+        appointments = cursor.fetchall()
+
+        now = current_local_time().replace(tzinfo=None)
+
+        # Prevent working hour changes that would invalidate
+        # existing future appointments.
+        for appointment in appointments:
+
+            booked_start = convert_mysql_time(
+                appointment["start_time"]
+            )
+
+            booked_end = convert_mysql_time(
+                appointment["end_time"]
+            )
+
+            appointment_end = datetime.combine(
+                appointment["appointment_date"],
+                booked_end
+            )
+
+            # Ignore appointments that have already finished.
+            if appointment_end <= now:
+                continue
+
+            if (
+                booked_start < opening_time or
+                booked_end > closing_time
+            ):
+
+                return jsonify({
+                    "message":
+                        "New working hours conflict with existing appointments."
+                }), 409
+
+        # Update only the authenticated provider's record.
+        cursor.execute("""
+            UPDATE users
+            SET opening_time = %s,
+                closing_time = %s
+            WHERE id = %s
+            AND role = 'provider'
+        """, (
+            opening_time.strftime("%H:%M:%S"),
+            closing_time.strftime("%H:%M:%S"),
+            provider_id
+        ))
+
+        connection.commit()
+
+        return jsonify({
+            "message": "Working hours updated successfully."
+        })
+
+    except ValueError:
+
+        return jsonify({
+            "message": "Provider not found."
+        }), 404
+
+    except mysql.connector.Error:
+
+        connection.rollback()
+
+        app.logger.exception(
+            "Working hours update failed."
+        )
+
+        return jsonify({
+            "message": "Unable to update working hours."
+        }), 500
+
+    finally:
+
+        # Release database locks and resources.
+        if connection.in_transaction:
+            connection.rollback()
+
+        cursor.close()
+
+        connection.close()
+
+
 
 # Run the application when this file is executed directly.
 if __name__ == "__main__":
