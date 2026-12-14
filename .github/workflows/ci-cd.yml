@@ -2,16 +2,9 @@ name: SlotWise CI/CD Pipeline
 
 # Run the workflow whenever code is pushed
 # or a pull request is created or updated.
-# Automatically test development and production changes.
 on:
   push:
-    branches:
-      - main
-      - rest-api-development
-
   pull_request:
-    branches:
-      - main
 
 jobs:
 
