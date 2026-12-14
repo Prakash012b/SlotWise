@@ -1,20 +1,26 @@
-# Use a lightweight Python image as the base environment.
+# Use a lightweight Python image.
 FROM python:3.14-slim
 
-# Set the working directory inside the Docker container.
+# Set the application working directory.
 WORKDIR /app
 
-# Copy the Python dependency file into the container.
+# Prevent unnecessary Python cache files.
+ENV PYTHONDONTWRITEBYTECODE=1
+
+# Display application logs immediately.
+ENV PYTHONUNBUFFERED=1
+
+# Install Python dependencies.
 COPY requirements.txt .
 
-# Install the packages required by SlotWise.
 RUN pip install --no-cache-dir -r requirements.txt
 
-# Copy the SlotWise project files into the container.
+# Copy the backend application into the container.
 COPY . .
 
-# Document the port used by the Flask application.
+# Default application port.
 EXPOSE 5000
 
-# Start the Flask application when the container runs.
-CMD ["python", "app.py"]
+# Start the production Flask application using Gunicorn.
+# Railway can provide its own PORT environment variable.
+CMD ["sh", "-c", "exec gunicorn --bind 0.0.0.0:${PORT:-5000} --workers 2 --threads 2 --access-logfile - --error-logfile - app:app"]

@@ -7,6 +7,10 @@ CREATE TABLE IF NOT EXISTS users (
     email VARCHAR(150) NOT NULL UNIQUE,
     password_hash VARCHAR(255) NOT NULL,
     role VARCHAR(20) NOT NULL DEFAULT 'customer',
+    -- Default daily working hours for providers.
+    opening_time TIME NOT NULL DEFAULT '09:00:00',
+
+    closing_time TIME NOT NULL DEFAULT '17:00:00',
     created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
 );
 

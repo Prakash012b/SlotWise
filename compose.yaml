@@ -1,44 +1,92 @@
 # Define the services that make up the SlotWise development environment.
-services:
+#services:
 
 #Database services
+ # db:
+  #  image: mysql:8.0
+   # container_name: slotwise_database
+    #restart: unless-stopped
+
+   # environment:
+
+    #  MYSQL_ROOT_PASSWORD: 7c805903297f4494a26921d0f9c657da7beba99134debf581629145e06dd170a
+     # MYSQL_DATABASE: slotwise
+      #MYSQL_USER: slotwise_user
+      ##MYSQL_PASSWORD: 8c829fe4bbd9e940b59f46938b4aaa7f20b049413e40db893b0c557877a520b0
+
+    #ports:
+     # - "3307:3306"
+
+    #volumes:
+     # - slotwise_data:/var/lib/mysql
+      #- ./database/init.sql:/docker-entrypoint-initdb.d/init.sql
+
+  # Flask backend service.
+  #app:
+
+    # Build the Docker image using the Dockerfile in this folder.
+   # build: .
+
+    # Map port 5000 on Windows to port 5000 inside the container.
+   # ports:
+    #  - "5000:5000"
+
+    # Mount the project folder into the container.
+    # This allows local code changes to be reflected during development.
+    #volumes:
+     # - .:/app
+
+    # Enable Flask's development mode for local development.
+    #environment:
+     # FLASK_DEBUG: "1"
+      #SECRET_KEY: 82b156611fa60d281391f1bfbd2d10dd011e1ea6243469ca7c5d9de124bd82ee
+     # DB_HOST: db
+      #DB_PORT: 3306
+      #DB_NAME: slotwise
+      #DB_USER: slotwise_user
+      #DB_PASSWORD: 8c829fe4bbd9e940b59f46938b4aaa7f20b049413e40db893b0c557877a520b0
+
+    # Start the database container before Flask.
+    #depends_on:
+     # - db
+
+
+
+# SlotWise Docker development environment
+services:
+
+  # MySQL database service
   db:
     image: mysql:8.0
     container_name: slotwise_database
     restart: unless-stopped
 
     environment:
-
       MYSQL_ROOT_PASSWORD: 7c805903297f4494a26921d0f9c657da7beba99134debf581629145e06dd170a
       MYSQL_DATABASE: slotwise
       MYSQL_USER: slotwise_user
       MYSQL_PASSWORD: 8c829fe4bbd9e940b59f46938b4aaa7f20b049413e40db893b0c557877a520b0
 
     ports:
-      - "3307:3306"
+      - "127.0.0.1:3307:3306"
 
     volumes:
       - slotwise_data:/var/lib/mysql
       - ./database/init.sql:/docker-entrypoint-initdb.d/init.sql
 
-  # Flask backend service.
+  # Flask backend service
   app:
-
-    # Build the Docker image using the Dockerfile in this folder.
     build: .
 
-    # Map port 5000 on Windows to port 5000 inside the container.
     ports:
       - "5000:5000"
 
-    # Mount the project folder into the container.
-    # This allows local code changes to be reflected during development.
     volumes:
       - .:/app
 
-    # Enable Flask's development mode for local development.
     environment:
-      FLASK_DEBUG: "1"
+      FLASK_DEBUG: "0"
+      COOKIE_SECURE: "false"
       SECRET_KEY: 82b156611fa60d281391f1bfbd2d10dd011e1ea6243469ca7c5d9de124bd82ee
       DB_HOST: db
       DB_PORT: 3306
@@ -46,10 +94,22 @@ services:
       DB_USER: slotwise_user
       DB_PASSWORD: 8c829fe4bbd9e940b59f46938b4aaa7f20b049413e40db893b0c557877a520b0
 
-    # Start the database container before Flask.
     depends_on:
       - db
 
-# Named volume for permanent database storage.
+  # Standalone Nginx frontend service
+  frontend:
+    build: ./frontend
+
+    ports:
+      - "8080:80"
+
+    environment:
+       BACKEND_HOST: app:5000
+
+    depends_on:
+      - app
+
+# Permanent database storage
 volumes:
   slotwise_data:

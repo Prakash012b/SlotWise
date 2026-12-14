@@ -1,0 +1,38 @@
+# Preserve the original HTTPS protocol from Railway.
+map $http_x_forwarded_proto $forwarded_protocol {
+    default $scheme;
+    https https;
+    http http;
+}
+
+server {
+
+    # Nginx frontend port.
+    listen 80;
+
+    # Location of frontend HTML files.
+    root /usr/share/nginx/html;
+
+    index index.html;
+
+    # Serve static frontend pages.
+    location / {
+        try_files $uri $uri/ =404;
+    }
+
+    # Forward REST API requests to the Flask backend.
+    location /api/ {
+
+        proxy_pass http://${BACKEND_HOST};
+
+        # Preserve the original request host.
+        proxy_set_header Host $http_host;
+
+        # Forward the original HTTP or HTTPS protocol.
+        proxy_set_header X-Forwarded-Proto $forwarded_protocol;
+
+        # Prevent caching of private API responses.
+        proxy_hide_header Cache-Control;
+        add_header Cache-Control "no-store" always;
+    }
+}

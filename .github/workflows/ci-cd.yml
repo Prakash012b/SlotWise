@@ -1,0 +1,83 @@
+name: SlotWise CI/CD Pipeline
+
+# Run the workflow whenever code is pushed
+# or a pull request is created or updated.
+on:
+  push:
+  pull_request:
+
+jobs:
+
+  # Continuous Integration job.
+  test:
+
+    name: Build and Test SlotWise
+
+    # Use a GitHub-hosted Linux machine.
+    runs-on: ubuntu-latest
+
+    timeout-minutes: 15
+
+    steps:
+
+      # Download the repository onto the runner.
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      # Create temporary credentials for the CI environment.
+      # These are testing credentials, not production secrets.
+      - name: Create test environment
+        run: |
+          echo "SECRET_KEY=$(openssl rand -hex 32)" >> .env
+          echo "MYSQL_ROOT_PASSWORD=$(openssl rand -hex 24)" >> .env
+          echo "DB_PASSWORD=$(openssl rand -hex 24)" >> .env
+          echo "DB_HOST=db" >> .env
+          echo "DB_PORT=3306" >> .env
+          echo "DB_NAME=slotwise" >> .env
+          echo "DB_USER=slotwise_user" >> .env
+
+      # Build the backend and frontend Docker images.
+      - name: Build Docker images
+        run: docker compose build
+
+      # Start the temporary MySQL database.
+      - name: Start MySQL database
+        run: docker compose up -d db
+
+      # Wait until MySQL has finished initialising.
+      - name: Wait for database
+        run: |
+          for i in {1..60}; do
+            if docker compose exec -T db sh -c 'mysql -h 127.0.0.1 -u "$MYSQL_USER" -p"$MYSQL_PASSWORD" "$MYSQL_DATABASE" -e "SELECT id FROM users LIMIT 1;"' >/dev/null 2>&1; then
+              echo "MySQL database is ready."
+              exit 0
+            fi
+            sleep 2
+          done
+
+          echo "Database failed to initialise."
+          exit 1
+
+      # Start the Flask backend and Nginx frontend.
+      - name: Start application
+        run: docker compose up -d app frontend
+
+      # Execute all automated tests.
+      - name: Run automated tests
+        run: |
+          docker compose exec -T app python -m pytest tests/ -v
+
+      # Verify that the application responds through Nginx.
+      - name: Run smoke test
+        run: |
+          curl --fail --retry 10 --retry-connrefused --retry-delay 3 http://localhost:8080/api/health
+
+      # Display container logs if any step fails.
+      - name: Display failure logs
+        if: failure()
+        run: docker compose logs --tail=100
+
+      # Remove temporary containers and testing database.
+      - name: Clean up test environment
+        if: always()
+        run: docker compose down -v
