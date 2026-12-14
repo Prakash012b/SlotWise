@@ -311,3 +311,216 @@ def test_provider_view_appointments():
 
     assert response.status_code == 200
     assert isinstance(response.get_json(), list)
+
+
+#Automated integration test
+# Test appointment ownership, cancellation and availability.
+def test_appointment_management_integration():
+
+    connection = get_db_connection()
+
+    cursor = connection.cursor()
+
+    user_ids = []
+
+    service_id = None
+
+    try:
+
+        # Create a provider and two separate customers.
+        for role in ["provider", "customer", "customer"]:
+
+            cursor.execute("""
+                INSERT INTO users
+                (full_name, email, password_hash, role)
+                VALUES (%s, %s, %s, %s)
+            """, (
+                "Test " + role,
+                f"test-{uuid4().hex}@example.com",
+                generate_password_hash("TestPassword123!"),
+                role
+            ))
+
+            user_ids.append(cursor.lastrowid)
+
+        provider_id, customer_id, other_customer_id = user_ids
+
+        # Create a temporary service for testing.
+        cursor.execute("""
+            INSERT INTO services
+            (
+                provider_id,
+                name,
+                category,
+                duration_minutes,
+                price,
+                description
+            )
+            VALUES (%s, %s, %s, %s, %s, %s)
+        """, (
+            provider_id,
+            "Test Appointment Service",
+            "Testing",
+            30,
+            "20.00",
+            "Temporary service"
+        ))
+
+        service_id = cursor.lastrowid
+
+        connection.commit()
+
+        client = app.test_client()
+
+        # Authenticate as the first customer.
+        with client.session_transaction() as session:
+
+            session["user_id"] = customer_id
+
+            session["role"] = "customer"
+
+        token = client.get(
+            "/api/csrf"
+        ).get_json()["csrf_token"]
+
+        headers = {"X-CSRFToken": token}
+
+        tomorrow = (
+            date.today() + timedelta(days=1)
+        ).isoformat()
+
+        # Create an appointment using the booking API.
+        response = client.post(
+            "/api/appointments",
+            json={
+                "service_id": service_id,
+                "appointment_date": tomorrow,
+                "start_time": "10:00"
+            },
+            headers=headers
+        )
+
+        assert response.status_code == 201
+
+        appointment_id = response.get_json()["appointment_id"]
+
+        # Verify the customer can see their appointment.
+        response = client.get("/api/appointments")
+
+        assert response.status_code == 200
+
+        assert any(
+            item["id"] == appointment_id
+            for item in response.get_json()
+        )
+
+        # Switch to a different customer.
+        with client.session_transaction() as session:
+
+            session["user_id"] = other_customer_id
+
+            session["role"] = "customer"
+
+        # The other customer must not see the appointment.
+        response = client.get("/api/appointments")
+
+        assert not any(
+            item["id"] == appointment_id
+            for item in response.get_json()
+        )
+
+        # The other customer must not cancel the appointment.
+        response = client.patch(
+            f"/api/appointments/{appointment_id}/cancel",
+            headers=headers
+        )
+
+        assert response.status_code == 404
+
+        # Switch to the service provider.
+        with client.session_transaction() as session:
+
+            session["user_id"] = provider_id
+
+            session["role"] = "provider"
+
+        # The provider should see the appointment.
+        response = client.get("/api/appointments")
+
+        assert any(
+            item["id"] == appointment_id
+            for item in response.get_json()
+        )
+
+        # Switch back to the appointment owner.
+        with client.session_transaction() as session:
+
+            session["user_id"] = customer_id
+
+            session["role"] = "customer"
+
+        # Cancel the appointment.
+        response = client.patch(
+            f"/api/appointments/{appointment_id}/cancel",
+            headers=headers
+        )
+
+        assert response.status_code == 200
+
+        # Verify that the appointment remains in the history.
+        response = client.get("/api/appointments")
+
+        appointment = next(
+            item for item in response.get_json()
+            if item["id"] == appointment_id
+        )
+
+        assert appointment["status"] == "cancelled"
+
+        # Verify that the cancelled time becomes available.
+        response = client.get(
+            f"/api/services/{service_id}/availability"
+            f"?date={tomorrow}"
+        )
+
+        assert response.status_code == 200
+
+        assert "10:00" in response.get_json()["available_slots"]
+
+        # Prevent repeated cancellation.
+        response = client.patch(
+            f"/api/appointments/{appointment_id}/cancel",
+            headers=headers
+        )
+
+        assert response.status_code == 409
+
+    finally:
+
+        # Remove temporary testing data.
+        connection.rollback()
+
+        if service_id is not None:
+
+            cursor.execute("""
+                DELETE FROM appointments
+                WHERE service_id = %s
+            """, (service_id,))
+
+            cursor.execute("""
+                DELETE FROM services
+                WHERE id = %s
+            """, (service_id,))
+
+        for user_id in user_ids:
+
+            cursor.execute("""
+                DELETE FROM users
+                WHERE id = %s
+            """, (user_id,))
+
+        connection.commit()
+
+        cursor.close()
+
+        connection.close()
