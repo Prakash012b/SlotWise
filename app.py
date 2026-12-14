@@ -1573,6 +1573,7 @@ def api_reschedule_appointment(appointment_id):
                 ON a.service_id = s.id
             WHERE a.id = %s
             AND a.customer_id = %s
+            AND s.provider_id = %s
             FOR UPDATE
         """, (
             appointment_id,
