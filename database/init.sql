@@ -1,5 +1,4 @@
 -- Create the users table.
--- Registration and login will use this table in Lesson 8.
 
 CREATE TABLE IF NOT EXISTS users (
     id INT AUTO_INCREMENT PRIMARY KEY,
