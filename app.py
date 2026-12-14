@@ -5,6 +5,7 @@
 import os
 import mysql.connector
 import re
+from werkzeug.middleware.proxy_fix import ProxyFix
 from decimal import Decimal, InvalidOperation
 from werkzeug.security import generate_password_hash, check_password_hash
 from flask_wtf.csrf import CSRFProtect, generate_csrf, CSRFError
@@ -36,6 +37,13 @@ from zoneinfo import ZoneInfo
 
 # Create the Flask application.
 app = Flask(__name__)
+
+# Trust the protocol supplied by our Nginx reverse proxy.
+# Required when HTTPS terminates before reaching Flask.
+app.wsgi_app = ProxyFix(
+    app.wsgi_app,
+    x_proto=1
+)
 
 # Configure the secret key used for Flask sessions.
 app.config["SECRET_KEY"] = os.environ["SECRET_KEY"]
@@ -109,35 +117,6 @@ def services():
     )
 
 
-
-# Test the MySQL database connection.
-@app.route("/database-test")
-def database_test():
-
-    try:
-        connection = get_db_connection()
-
-        # Create a cursor to run SQL commands.
-        cursor = connection.cursor()
-
-        # Check that MySQL responds.
-        cursor.execute("SELECT 1")
-
-        result = cursor.fetchone()
-
-        cursor.close()
-        connection.close()
-
-        return {
-            "database": "connected",
-            "result": result[0]
-        }
-
-    except Exception as error:
-        return {
-            "database": "connection failed",
-            "error": str(error)
-        }, 500
 
 # Register a new customer or service provider.
 @app.route("/register", methods=["GET", "POST"])
@@ -595,7 +574,7 @@ def api_update_profile():
 
         connection.close()
 
-        
+
 
 @app.errorhandler(CSRFError)
 def handle_csrf_error(error):

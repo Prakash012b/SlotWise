@@ -85,7 +85,8 @@ services:
       - .:/app
 
     environment:
-      FLASK_DEBUG: "1"
+      FLASK_DEBUG: "0"
+      COOKIE_SECURE: "false"
       SECRET_KEY: 82b156611fa60d281391f1bfbd2d10dd011e1ea6243469ca7c5d9de124bd82ee
       DB_HOST: db
       DB_PORT: 3306
@@ -102,6 +103,9 @@ services:
 
     ports:
       - "8080:80"
+
+    environment:
+       BACKEND_HOST: app:5000
 
     depends_on:
       - app

@@ -3,3 +3,4 @@ mysql-connector-python
 Flask-WTF
 gunicorn
 pytest
+tzdata
